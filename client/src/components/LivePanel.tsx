@@ -104,13 +104,25 @@ export default function LivePanel({ status, events, connected, onAction }: Props
             Preview{" "}
             {running ? (
               <span className="badge live">capturing</span>
-            ) : status.previewLive ? (
-              <span className="badge ok">device monitor</span>
+            ) : !status.previewLive ? (
+              <span className="badge warn">not streaming</span>
+            ) : status.signalLocked ? (
+              <span className="badge ok">signal locked</span>
             ) : (
+              // Streaming happily, but the decoder has no sync — a flat grey
+              // frame. Distinguished from "not streaming", because the fix is
+              // completely different: check the deck and the lead, not the app.
               <span className="badge warn">no signal</span>
             )}
           </h2>
           <Preview url={status.previewUrl} live={status.previewLive} />
+          {status.previewLive && !status.signalLocked && !running && (
+            <div className="muted" style={{ marginTop: ".5rem", fontSize: ".8rem" }}>
+              The capture device is streaming, but reports no sync lock — a flat grey
+              picture is what that looks like. Check the deck is powered on and playing,
+              and that the lead is in the input the rig is set to.
+            </div>
+          )}
         </div>
 
         <div className="panel">

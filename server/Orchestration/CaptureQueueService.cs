@@ -41,6 +41,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
     private readonly CaptureStateMachine _machine;
     private readonly PostProcessor _post;
     private readonly IdlePreviewService _idlePreview;
+    private readonly ICaptureEngine _engine;
     private readonly IDeckController _deck;
     private readonly IJobJournal _journal;
     private readonly ICaptureStatusPublisher _status;
@@ -61,6 +62,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
         CaptureStateMachine machine,
         PostProcessor post,
         IdlePreviewService idlePreview,
+        ICaptureEngine engine,
         IDeckController deck,
         IJobJournal journal,
         ICaptureStatusPublisher status,
@@ -72,6 +74,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
         _machine = machine;
         _post = post;
         _idlePreview = idlePreview;
+        _engine = engine;
         _deck = deck;
         _journal = journal;
         _status = status;
@@ -401,6 +404,21 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
         var db = scope.ServiceProvider.GetRequiredService<VhsDbContext>();
         var queued = await db.Jobs.CountAsync(j => j.State == JobState.Idle, ct);
 
+        // Ask the device whether anything is actually arriving, so a flat grey
+        // preview is labelled "no signal" rather than left looking like a broken
+        // player. Cheap — a v4l2 query every idle tick — and it is the same check
+        // VERIFY_LOCK uses, so what the operator sees here is what the state
+        // machine will decide.
+        var signal = false;
+        try
+        {
+            signal = await _engine.HasSignalAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Idle signal check failed");
+        }
+
         await _status.PublishAsync(CaptureStatus.Idle with
         {
             State = JobState.AwaitingTape,
@@ -412,6 +430,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
             // so the preview stays available between jobs.
             PreviewUrl = _idlePreview.IsEnabled ? "/preview/stream.m3u8" : "",
             PreviewLive = _idlePreview.IsStreaming,
+            SignalLocked = signal,
         }, ct);
     }
 
