@@ -39,18 +39,85 @@ Two choices worth understanding:
 
 ## 2. Pass the capture hardware through
 
-Add to `/etc/pve/lxc/210.conf` on the Proxmox host:
+### Why device nodes and not the USB device
+
+A container shares the host's kernel, so it cannot bind a USB driver of its own.
+The host's `cx231xx` driver has already claimed the dongle:
 
 ```
-# Character major 81 is video4linux, 116 is ALSA.
-lxc.cgroup2.devices.allow: c 81:* rwm
+Port 1: Dev 4, If 1, Class=Vendor Specific Class, Driver=cx231xx, 480M
+```
+
+and what it produces — a V4L2 node and an ALSA card — is the only usable
+interface. Handing the container `/dev/bus/usb/001/004` would pass the raw USB
+endpoint, which is useful for libusb-style userspace access and useless for V4L2
+capture, because the kernel driver holds the device either way.
+
+Passing the raw USB device and letting the guest drive it is a **VM** technique
+(`qm set --usb0`). It is not available to containers, and it is not needed: the
+host driver is doing the work, and the container just reads the result.
+
+### Pin to the device, not to its number
+
+`/dev/video0` is whatever registered first. Add a second capture device, or
+replug this one, and the number can move — silently pointing the rig at the wrong
+hardware, or at nothing. Use the serial-numbered symlink instead:
+
+```bash
+ls -l /dev/v4l/by-id/
+# usb-AVerMedia_TECHNOLOGIES__Inc._AVerMedia_C039_USB_Pure_Capture_<SERIAL>-video-index0 -> ../../video0
+```
+
+Proxmox recreates the device inside the container **at the same path**, so this
+is also the path `Capture:VideoDevice` must use — not `/dev/video0`.
+
+ALSA card numbers are just as unstable (the onboard HDA can take card 1), so the
+audio device is named rather than numbered:
+
+```
+"AudioDevice": "hw:CARD=Cx231xxAudio,DEV=0"
+```
+
+### The video node — a managed entry
+
+Use Proxmox's own device passthrough, so it appears in the container's
+**Resources** tab and survives config edits:
+
+```bash
+pct set 101 --dev0 "/dev/v4l/by-id/usb-AVerMedia_..._<SERIAL>-video-index0,gid=44,mode=0660"
+```
+
+`gid=44` is the `video` group inside a Debian container, which the service
+account belongs to — that is what lets it open the device without running as
+root. Proxmox adds the cgroup permission itself, so no `lxc.cgroup2.devices.allow`
+line is needed for it.
+
+### The ALSA nodes — still a raw mount
+
+`/dev/snd` is a *directory* of nodes rather than a single device, so it cannot be
+a `dev<n>` entry. Its node names (`controlC1`, `pcmC1D0c`) also follow card
+enumeration, which is exactly what we are trying not to depend on — so the whole
+directory is passed and the device is selected by name inside. Add to
+`/etc/pve/lxc/101.conf`:
+
+```
+# ALSA is a directory of nodes, not a single device, so it cannot use a managed
+# dev<n> entry. Character major 116 is ALSA.
 lxc.cgroup2.devices.allow: c 116:* rwm
-lxc.mount.entry: /dev/video0 dev/video0 none bind,optional,create=file
 lxc.mount.entry: /dev/snd dev/snd none bind,optional,create=dir
 ```
 
+Raw `lxc.*` lines like these are **not shown in the Proxmox web UI** — the
+Resources tab only renders keys Proxmox manages. That is why the video node uses
+`dev0` and only ALSA is left raw.
+
+Restart the container after either change; device passthrough is applied at start.
+
+### Confirming the hardware
+
 On `<capture-host>` this dongle binds to **`cx231xx`**, not the `em28xx` the build
-plan expected, and presents `/dev/video0` plus ALSA card 1. Confirm on the host:
+plan expected, and presents `/dev/video0` plus its own ALSA card. Confirm on the
+host:
 
 ```bash
 lsusb | grep -i avermedia
