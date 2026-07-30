@@ -22,8 +22,11 @@ if (!string.IsNullOrWhiteSpace(configFile))
 
 // ----- Paths. In the LXC these live on the container's own disk, except the
 // destination root, which is the mounted TrueNAS share. -----
+// ".localdata" and not "data": on a case-insensitive filesystem a runtime "data"
+// directory here is indistinguishable from the source "Data" folder, and a
+// .gitignore entry for one silently swallows the other.
 var dataDir = builder.Configuration["DataDir"]
-              ?? Path.Combine(builder.Environment.ContentRootPath, "data");
+              ?? Path.Combine(builder.Environment.ContentRootPath, ".localdata");
 Directory.CreateDirectory(dataDir);
 
 var dbPath = Path.Combine(dataDir, "vhs.db");

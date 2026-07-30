@@ -5,9 +5,12 @@ dist/
 node_modules/
 server/wwwroot/
 
-# Local runtime data (SQLite db, captures, logs)
-server/data/
-data/
+# Local runtime data (SQLite db, captures, logs).
+# Deliberately NOT "data/": git matches ignore patterns case-insensitively on
+# Windows, so that would also match the source directory server/Data/ and
+# silently drop the EF DbContext from the repository.
+server/.localdata/
+.localdata/
 *.mkv
 *.framemd5
 
