@@ -52,8 +52,14 @@ public sealed class DeckOptions
 
     /// <summary>
     /// Whether a VHS source-select must precede every transport command. True by
-    /// default: on a combo deck the same address may drive the DVD section, and the
-    /// build plan is explicit that section state is never assumed (§2.1).
+    /// default: on a combo deck one transport key set may drive whichever section is
+    /// currently selected, and the build plan is explicit that section state is
+    /// never assumed (§2.1).
+    ///
+    /// Set false if the LG remote turns out to have section-specific transport keys
+    /// (a separate VCR PLAY and DVD PLAY) — then the section is already implicit in
+    /// the captured code and there is nothing to select. Delete the Select VHS
+    /// button from <c>esphome/vhs-deck.yaml</c> at the same time.
     /// </summary>
     public bool SelectSourceBeforeEveryCommand { get; set; } = true;
 

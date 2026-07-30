@@ -110,7 +110,13 @@ public enum DetectorKind
     Silence = 2,
 }
 
-/// <summary>Transport commands, mapped to Sony SIRC codes in <c>SircCommand</c>.</summary>
+/// <summary>
+/// Transport commands. Each one resolves to a Home Assistant entity via
+/// <c>DeckOptions.CommandEntities</c>; the IR frames themselves live only in
+/// <c>esphome/vhs-deck.yaml</c>, captured off the LG VC9700's own remote. Nothing
+/// here transmits IR, and deliberately nothing here keeps a second copy of the
+/// codes — a duplicated table is a table that drifts.
+/// </summary>
 public enum TransportCommand
 {
     Stop = 0,
@@ -120,8 +126,10 @@ public enum TransportCommand
     FastForward = 4,
     Record = 5,
     /// <summary>
-    /// Source select — puts the combo deck into its VHS section. Not a standard
-    /// SIRC code; captured from the original remote (build plan §9 q4).
+    /// Source select — puts the combo deck into its VHS section. Only meaningful if
+    /// the deck's remote has a VCR/DVD selector key; on the LG combos whose
+    /// transport keys are already section-specific there is nothing to select, and
+    /// <c>DeckOptions.SelectSourceBeforeEveryCommand</c> should be false (§9 q4).
     /// </summary>
     SelectVhs = 6,
 }

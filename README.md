@@ -1,7 +1,7 @@
 # VHS digitising rig
 
-Unattended batch VHS-to-digital capture. A Sony VHS/DVD combo deck is driven over
-IR by an ESP32 running ESPHome; an AVerMedia EZMaker 7 captures the baseband
+Unattended batch VHS-to-digital capture. An LG VC9700 VHS/DVD combo deck is driven
+over IR by an ESP32 running ESPHome; an AVerMedia EZMaker 7 captures the baseband
 signal; a .NET orchestrator sequences the deck, supervises ffmpeg, detects tape
 end, verifies the output and files it on TrueNAS. A React UI manages the tape
 inventory and shows live capture state.
@@ -28,8 +28,11 @@ ffmpeg.
 > - Whether the DVD section acts as a pass-through TBC (§9 q3).
 > - **All of phase 1.** The IR LED, driver transistor and phototransistor are not
 >   built, so `Deck:Simulate` is `true` and the deck is not really being driven.
->   `esphome/vhs-deck.yaml` is ready but its source-select code and sensor
->   thresholds are placeholders.
+>   `esphome/vhs-deck.yaml` is structurally ready but holds no IR codes: the deck
+>   is an LG (NEC protocol), there is no published frame table for the VC9700, and
+>   all seven transport codes have to be captured off its own remote with
+>   `esphome/ir-learn.yaml`. The config will not compile until they are, which is
+>   deliberate. The VFD thresholds are still placeholders too.
 > - The archive destination is still the container's own disk. Masters want a NAS
 >   dataset before this runs a real collection.
 

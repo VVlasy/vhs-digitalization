@@ -67,17 +67,42 @@ count is the symptom.
 If the DVD section does not help, a used TBC or a standalone DVD recorder in
 pass-through is the fix, and the hardware plan changes.
 
-## Q4 — Which source-select command does this deck use?
+## Q4 — Which IR codes does this deck use?
 
-Not in the standard SIRC table. Uncomment the `remote_receiver` block in
-`esphome/vhs-deck.yaml`, point the original remote at the receiver, press the
-input/source button, and copy the dumped code into `button.vhs_deck_select_vhs`.
+Originally scoped as "which source-select command?", on the assumption the rest
+came from the standard Sony SIRC table. The deck is an **LG VC9700**, so none of
+it did. LG's consumer IR is NEC — 38 kHz, 8-bit address plus 8-bit command, each
+byte followed by its complement — and there is no published frame table for this
+model. The universal-remote "LG VCR codes" lists are device-code indices for
+other people's remotes, not frames, so they are no help either.
 
-**Until this is real, `SELECT_VHS` is a no-op that still reports success.** The
-state machine catches the consequence at `VERIFY_LOCK` — if the deck is still
-routing its DVD section there is no signal, and the job fails there rather than
-capturing three hours of nothing. That is the intended failure, but it is worth
-knowing why it happens.
+**So all seven codes are captured, not looked up.** Flash `esphome/ir-learn.yaml`
+onto the bench board, run `esphome logs ir-learn.yaml`, and press each key on the
+LG remote: STOP, PAUSE, PLAY, REW, FF, REC, and the VCR/DVD selector. Each press
+prints its address and command; those go into the `cmd_*` substitutions at the top
+of `esphome/vhs-deck.yaml`.
+
+Two things fall out of the switch that are worth knowing:
+
+- **Frames are sent once, not three times.** SIRC specifies three frames per
+  press; NEC does not, and an NEC receiver reads a second full frame as a second
+  press — which would toggle PAUSE straight back off and walk FF through its
+  speeds. Dropped commands are covered by `SendVerifiedAsync`, which re-sends
+  after failing to observe the expected front-panel change.
+- **A missing code can no longer pass silently.** The placeholders are not valid
+  hex, so `esphome config` refuses to build until they are replaced. The previous
+  arrangement — a source-select button that logged a warning and reported success
+  — was indistinguishable from a working command as far as the orchestrator was
+  concerned, and only surfaced later as an unexplained failure at `VERIFY_LOCK`.
+
+One open question remains, and it needs the remote in hand: whether this unit's
+remote has a **VCR/DVD selector key** or **section-specific transport keys**. If
+the latter, there is no section to select — capture the VCR-section keys, delete
+the `Select VHS` button, and set `Deck:SelectSourceBeforeEveryCommand=false`.
+`SELECT_VHS` still has no direct front-panel indication either way, so it stays
+confirmed transitively at `VERIFY_LOCK`: if the deck is routing its DVD section
+there is no signal, and the job fails there rather than capturing three hours of
+nothing.
 
 ## Q5 — Is the VFD PLAY segment readable with a phototransistor?
 

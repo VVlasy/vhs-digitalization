@@ -4,7 +4,8 @@
 # Hardware: ESP-12E on a NodeMCU clone, IR LED on D2 (= GPIO4).
 # Test target: an LG air conditioner — chosen only because it is a receiver that
 # gives unambiguous feedback (it beeps and changes its own display), which the
-# deck will not do until the SIRC codes in esphome/vhs-deck.yaml are confirmed.
+# deck will not do until the codes in esphome/vhs-deck.yaml have been captured off
+# its remote (see esphome/ir-learn.yaml).
 #
 # Nothing here is part of the digitising rig. It is a throwaway diagnostic, kept
 # in the repo so the same check can be repeated when the wiring is redone on the
@@ -66,7 +67,7 @@ web_server:
 remote_transmitter:
   pin: ${ir_pin}
   # 50% is the usual duty for consumer IR AC protocols. (vhs-deck.yaml uses 33%
-  # because Sony SIRC specifies it — the difference is deliberate.)
+  # because that is NEC's mark/space ratio — the difference is deliberate.)
   carrier_duty_percent: 50%
 
 # ---------------------------------------------------------------------------

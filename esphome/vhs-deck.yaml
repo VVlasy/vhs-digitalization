@@ -1,7 +1,14 @@
 # ESPHome config for the VHS deck controller (build plan phase 1).
 #
+# The deck is an LG VC9700 VHS/DVD combo. LG's consumer IR is NEC — 38 kHz
+# carrier, an 8-bit address and an 8-bit command, each byte followed by its own
+# complement — not the Sony SIRC this file originally assumed. Every code below
+# therefore has to come off the deck's own remote: there is no published frame
+# table for this model, and the "LG VCR codes" lists on the web are device-code
+# indices for other people's universal remotes, not IR frames.
+#
 # Provides, to Home Assistant:
-#   * one button per transport command (IR out, Sony SIRC 12-bit, address 11 = VTR3)
+#   * one button per transport command (IR out, NEC)
 #   * a binary sensor reflecting the front-panel PLAY segment (phototransistor)
 #   * an optional second sensor over the REW/FF segment
 #   * a switch for deck mains via relay channel 1
@@ -9,19 +16,68 @@
 # The orchestrator only ever calls the HA services these entities expose — it never
 # talks to this device directly (build plan §5).
 #
-# BEFORE FIRST USE, two things must be resolved on real hardware:
-#   1. The VHS source-select code. It is NOT in the standard SIRC table (§9 q4).
-#      Uncomment the `remote_receiver` block below, point the original remote at
-#      the IR receiver, press the source/input button, and copy the dumped code
-#      into `button.vhs_deck_select_vhs`.
-#   2. The phototransistor thresholds. Watch the raw `vfd_play_level` sensor with
-#      the deck stopped and then playing, and set the thresholds to sit between
-#      the two readings — the defaults here are placeholders.
+# ---------------------------------------------------------------------------
+# BEFORE FIRST USE
+# ---------------------------------------------------------------------------
+#
+# 1. CAPTURE THE CODES (§9 q4).
+#    Flash esphome/ir-learn.yaml onto the bench board, run `esphome logs
+#    ir-learn.yaml`, point the LG remote at the receiver and press each key. Every
+#    press prints a line like:
+#
+#      [remote.nec:070]: Received NEC: address=0x04FB, command=0x08F7
+#
+#    Copy the address into `ir_address` and each command into the matching `cmd_*`
+#    substitution below, verbatim, `0x` included.
+#
+#    This config does not compile until they are filled in — the placeholders are
+#    not valid hex, so `esphome config` stops with a validation error naming the
+#    substitution still outstanding. That is deliberate. The version of this file
+#    that assumed Sony codes had a source-select button that silently did nothing
+#    and still reported success, and the orchestrator cannot tell that apart from
+#    a working command (§9 q4).
+#
+#    If the dump reports `Received LG: data=0x20DF10EF nbits=32` rather than NEC,
+#    the remote is using LG's own frame layout. Keep the file as it is but swap
+#    each action for:
+#
+#      - remote_transmitter.transmit_lg:
+#          data: 0x20DF10EF
+#          nbits: 32
+#
+# 2. ESTABLISH WHETHER THERE IS A SECTION TO SELECT.
+#    LG combos come both ways. If the remote has separate VCR and DVD transport
+#    keys, the section is implicit in the command: capture the VCR-section keys,
+#    delete the `Select VHS` button below, and set
+#    `Deck:SelectSourceBeforeEveryCommand=false` so the orchestrator stops sending
+#    it. If instead there is one transport set plus a VCR/DVD selector key, that
+#    selector is what goes in `cmd_select_vhs` and the default (select before every
+#    command) is correct.
+#
+# 3. SET THE PHOTOTRANSISTOR THRESHOLDS (§9 q5).
+#    Watch the raw `vfd_play_level` sensor with the deck stopped and then playing,
+#    and set the thresholds to sit between the two readings — the defaults here are
+#    placeholders.
 
 substitutions:
   device_name: vhs-deck
-  # Sony SIRC device address 11 = VTR3 (the VHS section of a combo deck).
-  sirc_address: "11"
+
+  # --- Captured from the LG VC9700's remote. Nothing compiles until these are
+  # --- real hex values; see note 1 above.
+  #
+  # One remote means one address, shared by every key. A wrong address breaks all
+  # seven buttons at once, which is far easier to spot than six independently
+  # wrong commands.
+  ir_address: CAPTURE_ME
+  cmd_stop: CAPTURE_ME
+  cmd_pause: CAPTURE_ME
+  cmd_play: CAPTURE_ME
+  cmd_rewind: CAPTURE_ME
+  cmd_fast_forward: CAPTURE_ME
+  cmd_record: CAPTURE_ME
+  # The VCR/DVD selector. Leave unused (and delete the button) if this remote's
+  # transport keys are already section-specific — see note 2 above.
+  cmd_select_vhs: CAPTURE_ME
 
 esphome:
   name: ${device_name}
@@ -57,12 +113,15 @@ captive_portal:
 # ---------------------------------------------------------------------------
 remote_transmitter:
   pin: GPIO4
-  # SIRC specifies a 40 kHz carrier at ~1/3 duty.
+  # NEC runs a 38 kHz carrier at roughly 1/3 duty. The frequency comes from the
+  # protocol encoder; this sets the mark/space ratio within it.
   carrier_duty_percent: 33%
 
 # ---------------------------------------------------------------------------
-# IR receiver — only needed while capturing the source-select code (§9 q4).
-# Leave commented in normal operation; the dump is very noisy in the log.
+# IR receiver — only needed while capturing codes. esphome/ir-learn.yaml does the
+# same job on a spare board without reflashing the deck controller, which is the
+# better path; this is here for when there is only one board to hand. `dump: all`
+# is very noisy in the log, so leave it commented in normal operation.
 # ---------------------------------------------------------------------------
 # remote_receiver:
 #   pin:
@@ -75,98 +134,77 @@ remote_transmitter:
 #   tolerance: 55%
 
 # ---------------------------------------------------------------------------
-# Transport buttons. Each frame is sent 3 times at 45 ms spacing (§2.1) — one
-# frame is routinely missed by a consumer IR receiver.
+# Transport buttons.
 #
-# `data` is the 12-bit frame: (address << 7) | command. Kept as a computed
-# lambda-free literal per button so the values are greppable against
-# server/Deck/SircCommand.cs.
-#   Stop 0x18 -> 1432   Pause 0x19 -> 1433   Play  0x1A -> 1434
-#   Rew  0x1B -> 1435   FF    0x1C -> 1436   Recrd 0x2E -> 1454
+# Each frame is sent exactly once. SIRC requires three frames per press, which is
+# why the earlier Sony version repeated; NEC does not. An NEC receiver treats a
+# second full frame as a second key press, so repeating here would toggle PAUSE
+# straight back off and step FF through its speed settings. A held key is a
+# distinct thing in NEC (a short repeat burst, not a whole frame), and none of
+# these commands wants one.
+#
+# A dropped frame is handled a level up instead: CaptureStateMachine.
+# SendVerifiedAsync re-sends and re-checks the front panel, so a miss costs a
+# couple of seconds rather than a tape.
 # ---------------------------------------------------------------------------
 button:
   - platform: template
     name: Stop
     id: vhs_deck_stop
     on_press:
-      - remote_transmitter.transmit_sony:
-          data: 1432
-          nbits: 12
-          repeat:
-            times: 3
-            wait_time: 45ms
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_stop}
 
   - platform: template
     name: Pause
     id: vhs_deck_pause
     on_press:
-      - remote_transmitter.transmit_sony:
-          data: 1433
-          nbits: 12
-          repeat:
-            times: 3
-            wait_time: 45ms
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_pause}
 
   - platform: template
     name: Play
     id: vhs_deck_play
     on_press:
-      - remote_transmitter.transmit_sony:
-          data: 1434
-          nbits: 12
-          repeat:
-            times: 3
-            wait_time: 45ms
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_play}
 
   - platform: template
     name: Rewind
     id: vhs_deck_rewind
     on_press:
-      - remote_transmitter.transmit_sony:
-          data: 1435
-          nbits: 12
-          repeat:
-            times: 3
-            wait_time: 45ms
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_rewind}
 
   - platform: template
     name: Fast Forward
     id: vhs_deck_fast_forward
     on_press:
-      - remote_transmitter.transmit_sony:
-          data: 1436
-          nbits: 12
-          repeat:
-            times: 3
-            wait_time: 45ms
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_fast_forward}
 
   - platform: template
     name: Record
     id: vhs_deck_record
     on_press:
-      - remote_transmitter.transmit_sony:
-          data: 1454
-          nbits: 12
-          repeat:
-            times: 3
-            wait_time: 45ms
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_record}
 
-  # PLACEHOLDER — replace with the code captured from the original remote.
-  # Until this is real, the deck's section is not actually being selected and
-  # the orchestrator's SELECT_VHS step is a no-op that will still "succeed".
+  # Delete this button if the remote's transport keys are already section-specific
+  # (note 2 above), and set Deck:SelectSourceBeforeEveryCommand=false to match.
   - platform: template
     name: Select VHS
     id: vhs_deck_select_vhs
     on_press:
-      - logger.log:
-          level: WARN
-          format: "Select VHS pressed, but no captured source-select code is configured."
-      # Replace the log above with the captured code, e.g.:
-      # - remote_transmitter.transmit_sony:
-      #     data: 1445
-      #     nbits: 12
-      #     repeat: { times: 3, wait_time: 45ms }
-      # or, for a non-SIRC remote, remote_transmitter.transmit_raw with the dump.
+      - remote_transmitter.transmit_nec:
+          address: ${ir_address}
+          command: ${cmd_select_vhs}
 
 # ---------------------------------------------------------------------------
 # Front-panel VFD read. A phototransistor taped over the PLAY segment, into an

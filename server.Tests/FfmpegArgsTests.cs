@@ -218,43 +218,37 @@ public class FfmpegArgsTests
     }
 }
 
-public class SircCommandTests
-{
-    [Theory]
-    // (address 11 << 7) | command, cross-checked against esphome/vhs-deck.yaml.
-    [InlineData(TransportCommand.Stop, 1432)]
-    [InlineData(TransportCommand.Pause, 1433)]
-    [InlineData(TransportCommand.Play, 1434)]
-    [InlineData(TransportCommand.Rewind, 1435)]
-    [InlineData(TransportCommand.FastForward, 1436)]
-    [InlineData(TransportCommand.Record, 1454)]
-    public void Computes_the_twelve_bit_frame_for_the_vhs_address(
-        TransportCommand command, int expected)
-    {
-        Assert.Equal(expected, SircCommand.Frame(command));
-    }
-
-    [Fact]
-    public void Source_select_has_no_standard_code_and_says_so()
-    {
-        // It is not in the SIRC table and must be captured from the original remote.
-        var ex = Assert.Throws<ArgumentOutOfRangeException>(
-            () => SircCommand.Frame(TransportCommand.SelectVhs));
-
-        Assert.Contains("raw code", ex.Message);
-    }
-
-    [Fact]
-    public void Repeats_each_frame_at_least_three_times()
-    {
-        Assert.True(SircCommand.RepeatCount >= 3);
-        Assert.Equal(45, SircCommand.RepeatIntervalMs);
-        Assert.Equal(40_000, SircCommand.CarrierHz);
-    }
-}
-
 public class DeckOptionsTests
 {
+    // There is no IR code table on this side to test any more. The frames are
+    // captured off the LG VC9700's remote and live only in esphome/vhs-deck.yaml,
+    // so what matters here is that every command the orchestrator can send resolves
+    // to something — an unmapped command must never become a quiet no-op.
+    [Theory]
+    [InlineData(TransportCommand.Stop)]
+    [InlineData(TransportCommand.Pause)]
+    [InlineData(TransportCommand.Play)]
+    [InlineData(TransportCommand.Rewind)]
+    [InlineData(TransportCommand.FastForward)]
+    [InlineData(TransportCommand.Record)]
+    [InlineData(TransportCommand.SelectVhs)]
+    public void Ships_a_default_entity_for_every_transport_command(TransportCommand command)
+    {
+        Assert.False(string.IsNullOrWhiteSpace(new DeckOptions().EntityFor(command)));
+    }
+
+    [Fact]
+    public void Covers_the_whole_transport_enum()
+    {
+        // Adding a command to the enum without adding an entity for it would
+        // otherwise only surface at runtime, mid-tape.
+        var mapped = new DeckOptions().CommandEntities.Keys;
+        var declared = Enum.GetNames<TransportCommand>();
+
+        Assert.Empty(declared.Except(mapped));
+    }
+
+
     [Theory]
     [InlineData("button.vhs_play", "button", "press")]
     [InlineData("input_button.x", "input_button", "press")]

@@ -33,9 +33,11 @@ public sealed class HomeAssistantDeckController : IDeckController
 
     public async Task SendAsync(TransportCommand command, CancellationToken ct)
     {
-        // A combo deck's VHS and DVD sections may answer the same address, so the
-        // section is re-selected before every transport command rather than tracked
-        // (§2.1). SelectVhs itself is exempt, or this would recurse.
+        // A combo deck's transport keys may act on whichever section is currently
+        // selected, so the section is re-selected before every transport command
+        // rather than tracked (§2.1). Turn this off via
+        // Deck:SelectSourceBeforeEveryCommand if the deck's remote has section-
+        // specific keys. SelectVhs itself is exempt, or this would recurse.
         if (_options.SelectSourceBeforeEveryCommand && command != TransportCommand.SelectVhs)
         {
             await CallServiceAsync(_options.EntityFor(TransportCommand.SelectVhs), ct);

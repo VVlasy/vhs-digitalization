@@ -1,0 +1,88 @@
+# Code capture rig. Receive-only: this reads the LG VC9700's original remote and
+# prints what it sends, which is the only way to get the frames the deck actually
+# answers to. There is no published IR frame table for this model.
+#
+# Hardware: ESP-12E on a NodeMCU clone — the same bench board as ir-test.yaml, so
+# the same secrets. TSOP38238 (or any 38 kHz demodulating receiver) with its OUT
+# on D5 (= GPIO14), Vs on 3V3, GND on GND. No IR LED involved; nothing transmits.
+#
+# How to use it:
+#
+#   1. esphome run ir-learn.yaml
+#   2. esphome logs ir-learn.yaml
+#   3. Point the LG remote at the receiver from ~20 cm and press one key. Press it
+#      several times — a clean capture repeats identically.
+#   4. Each press prints, among the raw timings:
+#
+#        [remote.nec:070]: Received NEC: address=0x04FB, command=0x08F7
+#
+#      Copy the address and command into the matching substitution in
+#      vhs-deck.yaml.
+#
+# Capture all seven: STOP, PAUSE/STILL, PLAY, REW, FF, REC, and the VCR/DVD
+# selector if the remote has one. If the remote has separate VCR and DVD transport
+# keys instead of a selector, capture the VCR-section keys — see note 2 in
+# vhs-deck.yaml.
+#
+# What the output means:
+#
+#   * `Received NEC: address=… command=…` — expected. Use transmit_nec.
+#   * `Received LG: data=… nbits=…` — LG's own frame layout. Both dumpers can fire
+#     on the same press; if only LG does, use transmit_lg with that data/nbits.
+#   * Only `Received Raw: [...]` — nothing decoded it. Either the receiver is
+#     mis-wired (check OUT/GND, and that it is 38 kHz not 56 kHz) or this remote
+#     uses something exotic. In that case the fallback is transmit_raw with the
+#     dumped timing list, which works but is brittle and unreadable.
+#   * Nothing at all — no power to the receiver, wrong pin, or flat remote
+#     batteries. A phone front camera pointed at the remote's LED settles the last
+#     one in seconds.
+#
+# `tolerance: 55%` is deliberately loose. A 25-year-old remote's timings drift,
+# and a decoded frame with sloppy timings is still the right frame.
+
+substitutions:
+  device_name: ir-learn
+  # D5 on the NodeMCU silkscreen is GPIO14 on the ESP-12E module.
+  ir_rx_pin: D5
+
+esphome:
+  name: ${device_name}
+  friendly_name: IR Learn
+
+esp8266:
+  board: nodemcuv2
+
+# The whole point of this device is its log, so keep it verbose.
+logger:
+  level: DEBUG
+
+api:
+  encryption:
+    key: !secret ir_test_api_key
+
+ota:
+  - platform: esphome
+    password: !secret ir_test_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name} fallback"
+    password: !secret ir_test_ap_password
+
+captive_portal:
+
+remote_receiver:
+  pin:
+    number: ${ir_rx_pin}
+    # A demodulating receiver idles high and pulls low on carrier.
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+  dump: all
+  tolerance: 55%
+  # The default buffer is sized for short frames. A repeated NEC press plus its
+  # repeat bursts overruns it, which shows up as truncated raw dumps.
+  buffer_size: 2kb
