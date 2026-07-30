@@ -41,6 +41,13 @@ public sealed record CaptureStatus
     /// <summary>Relative URL of the HLS playlist, or empty when preview is off.</summary>
     public string PreviewUrl { get; init; } = "";
 
+    /// <summary>
+    /// True when something is actually writing that playlist — either a capture,
+    /// or the idle monitor between jobs. False means the device is unavailable,
+    /// which is worth showing rather than leaving a black rectangle.
+    /// </summary>
+    public bool PreviewLive { get; init; }
+
     public int QueuedJobs { get; init; }
 
     /// <summary>

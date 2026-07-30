@@ -98,6 +98,12 @@ builder.Services.AddSingleton<ICaptureStatusPublisher, CaptureStatusPublisher>()
 builder.Services.AddSingleton<CaptureStateMachine>();
 builder.Services.AddSingleton<PostProcessor>();
 
+// Keeps a live view of the capture device whenever no job is running, so the UI
+// always has a picture. Registered before the queue, which suspends it to take
+// exclusive access of the device for a capture.
+builder.Services.AddSingleton<IdlePreviewService>();
+builder.Services.AddHostedService(sp => sp.GetRequiredService<IdlePreviewService>());
+
 // One instance serving three roles: the background loop, the operator control
 // surface, and the thing endpoints call Wake() on.
 builder.Services.AddSingleton<CaptureQueueService>();

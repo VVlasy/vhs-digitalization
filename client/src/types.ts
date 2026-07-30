@@ -40,6 +40,7 @@ export interface CaptureStatus {
   lastDetectorHit: string;
   lastDetectorHitAt: string | null;
   previewUrl: string;
+  previewLive: boolean;
   queuedJobs: number;
   queueHalted: boolean;
   haltReason: string;

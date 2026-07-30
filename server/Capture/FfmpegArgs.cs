@@ -158,6 +158,63 @@ public static class FfmpegArgs
     }
 
     /// <summary>
+    /// A standalone HLS monitor of the capture device, for when no job is running.
+    ///
+    /// Nothing is archived here — it exists so the device can be watched while
+    /// lining up the deck, checking the S-Video lead or confirming the audio path,
+    /// which is most of what phase 0 involves. V4L2 gives exclusive access, so
+    /// this must be stopped before a capture can open the device.
+    /// </summary>
+    public static List<string> BuildIdlePreview(CaptureOptions o, string playlistPath)
+    {
+        var muxedAudio = string.IsNullOrWhiteSpace(o.AudioDevice);
+        var (pw, ph) = ParseSize(o.PreviewSize);
+        var inv = CultureInfo.InvariantCulture;
+
+        var args = new List<string>
+        {
+            "-hide_banner", "-nostdin", "-loglevel", "error",
+            "-f", o.VideoInputFormat,
+        };
+        if (o.VideoInputFormat == "v4l2")
+            args.AddRange(new[] { "-input_format", o.PixelFormat });
+        args.AddRange(new[]
+        {
+            "-video_size", o.VideoSize,
+            "-framerate", o.FrameRate,
+            "-thread_queue_size", o.VideoThreadQueueSize.ToString(inv),
+            "-i", o.VideoDevice,
+        });
+
+        if (!muxedAudio)
+            args.AddRange(new[]
+            {
+                "-f", o.AudioInputFormat,
+                "-ac", o.AudioChannels.ToString(inv),
+                "-ar", o.AudioSampleRate.ToString(inv),
+                "-thread_queue_size", o.AudioThreadQueueSize.ToString(inv),
+                "-i", o.AudioDevice,
+            });
+
+        args.AddRange(new[]
+        {
+            // Deinterlaced, because this is a monitor and interlaced fields look
+            // like combing on a progressive display. Nothing here is archival.
+            "-vf", $"bwdif=mode=send_frame,scale={pw}:{ph},fps={o.PreviewFrameRate}",
+            "-c:v", "libx264", "-preset", "veryfast", "-tune", "zerolatency",
+            "-pix_fmt", "yuv420p", "-g", "25", "-b:v", "800k",
+            "-c:a", "aac", "-b:a", "96k",
+            "-f", "hls",
+            "-hls_time", o.PreviewSegmentSeconds.ToString(inv),
+            "-hls_list_size", o.PreviewSegmentCount.ToString(inv),
+            "-hls_flags", "delete_segments+omit_endlist+independent_segments",
+            playlistPath,
+        });
+
+        return args;
+    }
+
+    /// <summary>
     /// Per-frame MD5 sidecar for the master. This is what makes bit rot on the NAS
     /// detectable at frame granularity rather than "the file changed" (§6, §10).
     /// </summary>

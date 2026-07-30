@@ -40,6 +40,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
     private readonly IServiceScopeFactory _scopes;
     private readonly CaptureStateMachine _machine;
     private readonly PostProcessor _post;
+    private readonly IdlePreviewService _idlePreview;
     private readonly IDeckController _deck;
     private readonly IJobJournal _journal;
     private readonly ICaptureStatusPublisher _status;
@@ -59,6 +60,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
         IServiceScopeFactory scopes,
         CaptureStateMachine machine,
         PostProcessor post,
+        IdlePreviewService idlePreview,
         IDeckController deck,
         IJobJournal journal,
         ICaptureStatusPublisher status,
@@ -69,6 +71,7 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
         _scopes = scopes;
         _machine = machine;
         _post = post;
+        _idlePreview = idlePreview;
         _deck = deck;
         _journal = journal;
         _status = status;
@@ -221,6 +224,9 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
             State = JobState.PowerOn,
             StartedAt = job.StartedAt,
             PreviewUrl = "/preview/stream.m3u8",
+            // Not live yet: the idle monitor is about to release the device and
+            // the capture has not opened it. Set true once ffmpeg is running.
+            PreviewLive = false,
             QueuedJobs = await db.Jobs.CountAsync(j => j.State == JobState.Idle, stopping),
         }, stopping);
 
@@ -238,6 +244,12 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
 
         var staged = Path.Combine(
             StagingDirectory(), $"job_{job.Id:D5}_{Path.GetFileName(resolved.Path)}");
+
+        // V4L2 access is exclusive. The idle monitor holds the device whenever no
+        // job is running, so it has to let go before anything here touches it —
+        // including the signal probe at VERIFY_LOCK, not just the capture itself.
+        // Awaited, so the device is genuinely free before we continue.
+        await _idlePreview.SuspendAsync(stopping);
 
         try
         {
@@ -321,6 +333,8 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
             _jobCts?.Dispose();
             _jobCts = null;
             TryCleanStaging(staged);
+            // Hand the device back to the monitor, whatever happened above.
+            _idlePreview.Resume();
         }
     }
 
@@ -394,6 +408,10 @@ public sealed class CaptureQueueService : BackgroundService, IQueueController
             QueuedJobs = queued,
             QueueHalted = IsHalted,
             HaltReason = HaltReason,
+            // The idle monitor is streaming the device even with nothing queued,
+            // so the preview stays available between jobs.
+            PreviewUrl = _idlePreview.IsEnabled ? "/preview/stream.m3u8" : "",
+            PreviewLive = _idlePreview.IsStreaming,
         }, ct);
     }
 

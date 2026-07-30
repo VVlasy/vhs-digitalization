@@ -29,6 +29,8 @@ TestResults/
 # Env / secrets — never commit
 .env
 .env.*
+esphome/secrets.yaml
+esphome/.esphome/
 k8s/**/values-production.yaml
 k8s/**/values-staging.yaml
 !k8s/**/values-*.yaml.example

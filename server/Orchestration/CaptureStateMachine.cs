@@ -293,6 +293,11 @@ public sealed class CaptureStateMachine
         await using var session = await _engine.StartAsync(profile, masterPath, previewPlaylist, ct);
         await _journal.RecordAsync(job.Id, CaptureEventKind.FfmpegStarted, $"Writing {masterPath}", ct);
 
+        // From here the capture's own tee is writing the playlist, so the preview
+        // is live again — it goes dark between the idle monitor releasing the
+        // device and this point.
+        await _status.MutateAsync(s => s with { PreviewLive = previewPlaylist is not null }, ct);
+
         session.ProgressReported += p => _ = OnProgressAsync(p);
         session.DetectorFired += signal => _ = OnDetectorAsync(job.Id, arbiter, signal);
         session.LogLine += line => _ = _journal.RecordAsync(job.Id, CaptureEventKind.Warning, line);

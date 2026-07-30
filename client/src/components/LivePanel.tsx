@@ -100,8 +100,17 @@ export default function LivePanel({ status, events, connected, onAction }: Props
 
       <div className="grid two">
         <div className="panel">
-          <h2>Preview</h2>
-          <Preview url={status.previewUrl} active={running} />
+          <h2>
+            Preview{" "}
+            {running ? (
+              <span className="badge live">capturing</span>
+            ) : status.previewLive ? (
+              <span className="badge ok">device monitor</span>
+            ) : (
+              <span className="badge warn">no signal</span>
+            )}
+          </h2>
+          <Preview url={status.previewUrl} live={status.previewLive} />
         </div>
 
         <div className="panel">
@@ -134,15 +143,18 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "wa
 }
 
 /**
- * HLS preview off the low-res tee. Safari plays HLS natively; everything else
- * needs hls.js.
+ * HLS preview. During a capture this is the job's own low-res tee; between jobs
+ * it is the idle device monitor, which is what makes lining up the deck and
+ * checking the S-Video lead possible without starting a job.
+ *
+ * Safari plays HLS natively; everything else needs hls.js.
  */
-function Preview({ url, active }: { url: string; active: boolean }) {
+function Preview({ url, live }: { url: string; live: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
 
   useEffect(() => {
     const element = video.current;
-    if (!element || !url || !active) return;
+    if (!element || !url || !live) return;
 
     if (element.canPlayType("application/vnd.apple.mpegurl")) {
       element.src = url;
@@ -154,11 +166,28 @@ function Preview({ url, active }: { url: string; active: boolean }) {
     const hls = new Hls({ liveDurationInfinity: true, lowLatencyMode: true });
     hls.loadSource(url);
     hls.attachMedia(element);
-    return () => hls.destroy();
-  }, [url, active]);
 
-  if (!url || !active)
-    return <div className="empty">No capture running, so there is nothing to preview.</div>;
+    // The playlist disappears while the device changes hands between the idle
+    // monitor and a capture. Recover instead of leaving a dead player.
+    hls.on(Hls.Events.ERROR, (_, data) => {
+      if (!data.fatal) return;
+      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
+      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
+    });
+
+    return () => hls.destroy();
+  }, [url, live]);
+
+  if (!url)
+    return <div className="empty">Preview is disabled in the capture settings.</div>;
+
+  if (!live)
+    return (
+      <div className="empty">
+        Nothing is streaming the capture device right now. This resolves itself
+        once the device is free — or check that it is present and not in use.
+      </div>
+    );
 
   return <video ref={video} muted autoPlay playsInline controls />;
 }

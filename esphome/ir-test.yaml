@@ -117,3 +117,14 @@ button:
           repeat:
             times: 15
             wait_time: 10ms
+
+# ---------------------------------------------------------------------------
+# No-network fallback. Everything above needs wifi to reach a button; uncomment
+# this and the rig becomes self-driving — flash it, and it blinks every 5 s with
+# nothing else set up. Useful if the wifi credentials are not to hand, or to rule
+# the network out entirely when the AC is not responding.
+# ---------------------------------------------------------------------------
+# interval:
+#   - interval: 5s
+#     then:
+#       - button.press: ir_self_test
