@@ -1,0 +1,119 @@
+# Bench rig for proving the IR transmit path works at all, before any of it is
+# pointed at the VHS deck.
+#
+# Hardware: ESP-12E on a NodeMCU clone, IR LED on D2 (= GPIO4).
+# Test target: an LG air conditioner — chosen only because it is a receiver that
+# gives unambiguous feedback (it beeps and changes its own display), which the
+# deck will not do until the SIRC codes in esphome/vhs-deck.yaml are confirmed.
+#
+# Nothing here is part of the digitising rig. It is a throwaway diagnostic, kept
+# in the repo so the same check can be repeated when the wiring is redone on the
+# ESP32 board.
+#
+# Three levels of test, weakest to strongest:
+#   1. "IR self test" button — a slow carrier burst. Point a phone camera at the
+#      LED while pressing it; most phone front cameras see 940 nm as a pale
+#      violet flicker. This proves the LED, the resistor and the pin, and nothing
+#      more. If this fails the fault is wiring, not protocol.
+#   2. The "LG AC" climate entity — real LG frames. The AC should beep.
+#   3. remote_receiver (commented out below) — capture the real remote's frames
+#      to compare, for when the AC is silent and you need to know why.
+#
+# Drive note: a bare LED on a GPIO is limited to roughly 12 mA on an ESP8266, so
+# expect maybe half a metre of range. That is fine for a bench test — hold it
+# close to and square-on with the AC's receiver window. Short range here does not
+# mean the LED is bad; it means it needs a driver transistor before it is useful
+# across a room, which is what vhs-deck.yaml already assumes.
+
+substitutions:
+  device_name: ir-test
+  # D2 on the NodeMCU silkscreen is GPIO4 on the ESP-12E module. GPIO4 has no
+  # boot-strapping role, so it is safe to drive at reset.
+  ir_pin: D2
+
+esphome:
+  name: ${device_name}
+  friendly_name: IR Test
+
+esp8266:
+  board: nodemcuv2
+
+logger:
+
+api:
+  encryption:
+    key: !secret ir_test_api_key
+
+ota:
+  - platform: esphome
+    password: !secret ir_test_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name} fallback"
+    password: !secret ir_test_ap_password
+
+captive_portal:
+
+# Version 1 serves its own HTML from flash with no CDN fetch, which matters here:
+# the whole point is to press buttons without first standing up Home Assistant.
+# Browse to http://ir-test.local/ once it is on the network.
+web_server:
+  version: 1
+
+remote_transmitter:
+  pin: ${ir_pin}
+  # 50% is the usual duty for consumer IR AC protocols. (vhs-deck.yaml uses 33%
+  # because Sony SIRC specifies it — the difference is deliberate.)
+  carrier_duty_percent: 50%
+
+# ---------------------------------------------------------------------------
+# Capture side. Not wired yet — this rig is LED-only. Uncomment once a TSOP38xx
+# style receiver is on D5 (GPIO14) and you need to see what the real LG remote
+# actually sends. `dump: all` is noisy, which is the point.
+# ---------------------------------------------------------------------------
+# remote_receiver:
+#   id: ir_rx
+#   pin:
+#     number: D5
+#     inverted: true
+#     mode:
+#       input: true
+#       pullup: true
+#   dump: all
+#   tolerance: 55%
+
+# ---------------------------------------------------------------------------
+# The LG protocol proper. ESPHome's climate_ir_lg speaks the common 28-bit LG
+# frame, which covers most wall splits.
+#
+# If the AC stays silent but the camera check in the button below passes, the
+# LED is fine and the protocol is the mismatch — LG's newer inverter units use a
+# different frame ("LG2"), and the fix is to capture the real remote with
+# remote_receiver above and replay it with remote_transmitter.transmit_raw
+# rather than to chase the wiring.
+#
+# Range is 18–30 °C; cool and heat both advertised. Add `receiver_id: ir_rx` here
+# once a receiver exists, and the entity will also track the physical remote.
+# ---------------------------------------------------------------------------
+climate:
+  - platform: climate_ir_lg
+    name: LG AC
+
+button:
+  # Level 1: is the emitter emitting? ~0.9 s of 16 Hz carrier bursts, slow enough
+  # to be obvious on a phone camera and short enough not to starve the ESP8266's
+  # watchdog, since transmit blocks the loop.
+  - platform: template
+    name: IR self test
+    id: ir_self_test
+    on_press:
+      - logger.log: "IR self test: transmitting, watch the LED through a phone camera"
+      - remote_transmitter.transmit_raw:
+          carrier_frequency: 38kHz
+          code: [30000, -30000]
+          repeat:
+            times: 15
+            wait_time: 10ms

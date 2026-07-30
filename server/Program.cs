@@ -18,7 +18,27 @@ var builder = WebApplication.CreateBuilder(args);
 // application directory wholesale — cannot overwrite them. See deploy/lxc.
 var configFile = Environment.GetEnvironmentVariable("VHS_CONFIG_FILE");
 if (!string.IsNullOrWhiteSpace(configFile))
-    builder.Configuration.AddJsonFile(configFile, optional: true, reloadOnChange: true);
+{
+    // Deliberately not optional. If an operator points at a config file, running
+    // without it is never the right outcome: the defaults drive real hardware,
+    // and a file that exists but is unreadable (wrong owner on /etc, say) would
+    // otherwise start the app silently talking to a deck it was told not to.
+    // Probed by reading rather than File.Exists, which reports false for a
+    // permission error and would hide exactly that case.
+    try
+    {
+        using var probe = File.OpenRead(configFile);
+    }
+    catch (Exception ex)
+    {
+        throw new InvalidOperationException(
+            $"VHS_CONFIG_FILE points at '{configFile}', which could not be read: {ex.Message} " +
+            "Refusing to start on defaults — check the file exists and that the service " +
+            "account can traverse its directory.", ex);
+    }
+
+    builder.Configuration.AddJsonFile(configFile, optional: false, reloadOnChange: true);
+}
 
 // ----- Paths. In the LXC these live on the container's own disk, except the
 // destination root, which is the mounted TrueNAS share. -----

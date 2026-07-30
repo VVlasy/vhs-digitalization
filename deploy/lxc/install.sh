@@ -72,6 +72,9 @@ rm -rf "${APP_DIR:?}"/*
 log "Preparing directories"
 mkdir -p "$DATA_DIR" "$CONF_DIR"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR" "$DATA_DIR"
+# root:vhs 750 — the service account must be able to traverse the directory to
+# read the config inside it. Owning the file but not the directory is not enough.
+chown root:"$APP_USER" "$CONF_DIR"
 chmod 750 "$CONF_DIR"
 
 if [[ ! -f "$CONF_DIR/appsettings.Production.json" ]]; then
@@ -103,6 +106,6 @@ Next:
        sudo -u $APP_USER v4l2-ctl -d /dev/video0 --list-inputs
   3. systemctl start vhs-digitalization && journalctl -fu vhs-digitalization
 
-The service listens on :8080. Point the Rancher ingress at this container's IP
-(see k8s/vhs-digitalization).
+The service listens on :80 and :8080.
+Browse it at http://<container-ip>/ .
 EOF

@@ -15,7 +15,9 @@ WorkingDirectory=/opt/vhs-digitalization
 ExecStart=/usr/local/bin/dotnet /opt/vhs-digitalization/Vhs.Api.dll
 
 Environment=ASPNETCORE_ENVIRONMENT=Production
-Environment=ASPNETCORE_URLS=http://0.0.0.0:8080
+# Both ports: :80 so the container's address just works in a browser, :8080 as
+# the stable port anything in front of it (reverse proxy, ingress) points at.
+Environment=ASPNETCORE_URLS=http://0.0.0.0:80;http://0.0.0.0:8080
 Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false
 Environment=DataDir=/var/lib/vhs-digitalization
 # Secrets and host-specific settings live outside the deployed tree, so an
@@ -34,6 +36,12 @@ TimeoutStopSec=120
 
 # Hardening. Device access is deliberately NOT restricted: the whole point of
 # this host is /dev/video0 and /dev/snd.
+#
+# The one capability granted is binding port 80 as a non-root user. Ambient
+# capabilities survive NoNewPrivileges, so the service still cannot gain anything
+# else.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 PrivateTmp=true
 ProtectSystem=full
