@@ -9,16 +9,29 @@ inventory and shows live capture state.
 The novel part is the closed-loop deck control. Everything else is glue over
 ffmpeg.
 
-> ### Status: phases 2–4 are built. Phases 0 and 1 are not done.
+> ### Status
 >
-> The orchestrator, persistence, queue, API and web UI exist and are tested. They
-> have **never run against the real hardware** — the capture path, the IR codes and
-> the front-panel sensor thresholds are all still unverified defaults.
+> **Deployed** and running on `<capture-host>`, in LXC 101 (`vhs-rig`) at
+> `http://<RIG-IP>`.
 >
-> Read [`docs/phase-0.md`](docs/phase-0.md) before pointing this at a tape. The
-> whole application runs fully simulated in the meantime (`Deck:Simulate` and
-> `Capture:Simulate`), which is how it was developed and how the state machine was
-> exercised end to end.
+> **The capture path is proven as far as it can be without a deck.** The dongle
+> binds to `cx231xx` (not the `em28xx` the plan assumed), and ffmpeg reads video
+> and audio from it simultaneously and continuously — the idle preview does
+> exactly that. Phase 0's two blocking questions are answered; see
+> [`docs/phase-0.md`](docs/phase-0.md).
+>
+> **What is still open:**
+>
+> - The phase-0 gate itself — 10 minutes of FFV1 off a real tape with synced audio
+>   and zero dropped frames — needs a deck connected. `Capture:Simulate` is already
+>   `false`, so this is one queued job away once there is something to play.
+> - Whether the DVD section acts as a pass-through TBC (§9 q3).
+> - **All of phase 1.** The IR LED, driver transistor and phototransistor are not
+>   built, so `Deck:Simulate` is `true` and the deck is not really being driven.
+>   `esphome/vhs-deck.yaml` is ready but its source-select code and sensor
+>   thresholds are placeholders.
+> - The archive destination is still the container's own disk. Masters want a NAS
+>   dataset before this runs a real collection.
 
 ## Layout
 
@@ -35,21 +48,35 @@ ffmpeg.
 ## How it is deployed
 
 The orchestrator needs the USB capture dongle, so it runs in an **LXC on the
-Proxmox host that physically has it** — not on the Kubernetes cluster. Rancher
-still owns the public hostname:
+Proxmox host that physically has it**. The Kubernetes nodes live on `<other-node>`
+and have no access to the hardware, so nothing about this runs on the cluster.
 
-```
-browser ──► Traefik (Rancher, TLS via cert-manager) ──► LXC on the capture host
-            vhs.example.com                               :8080, /dev/video0, /dev/snd
-```
+| | |
+|---|---|
+| Host | `<capture-host>` (<PROXMOX-IP>) |
+| Container | LXC 101, `vhs-rig`, privileged, 4 cores / 3 GB / 200 GB on `ssd-data` |
+| Address | `http://<RIG-IP>` (DHCP; give it a reservation) |
+| Ports | `:80` for browsing, `:8080` for anything proxying in front |
+| Devices | `/dev/video0` and `/dev/snd` bind-mounted from the host |
+| Service | `vhs-digitalization.service`, runs as `vhs`, starts on boot |
 
-The Helm chart contains no application: a selectorless `Service` plus a manual
-`EndpointSlice` points the cluster at the LXC's IP. When the rig is powered off —
-its normal state between batches — Traefik serves a small "rig is offline" page
-instead of a connection error.
+Deployment guide: [`deploy/lxc/README.md`](deploy/lxc/README.md). Upgrades are
+`bash install.sh` again — it replaces `/opt/vhs-digitalization` and leaves the
+config and database alone.
 
-- Application deployment: [`deploy/lxc/README.md`](deploy/lxc/README.md)
-- Ingress deployment: [`k8s/vhs-digitalization/`](k8s/vhs-digitalization/)
+### Publishing it as vhs.example.com
+
+Not currently done — the rig is reachable on its LAN address only. There are two
+routes when you want a hostname:
+
+1. **DNS straight at the container.** Simplest; no TLS unless you add it locally.
+2. **Through Rancher's Traefik.** [`k8s/vhs-digitalization/`](k8s/vhs-digitalization/)
+   is a chart that does exactly this and nothing else — a selectorless `Service`
+   plus a manual `EndpointSlice` pointing at the LXC's IP, with cert-manager TLS
+   and basic auth, so the cluster terminates `vhs.example.com` and proxies to the
+   capture host. It also serves a "rig is offline" page for when the container is
+   down, which is its normal state between batches. The chart is written and
+   lints, but has not been applied.
 
 ## Running it locally
 
