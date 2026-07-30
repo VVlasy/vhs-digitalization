@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { api } from "../api";
 import { bytes, clock, deckStateName, elapsed, jobStateName } from "../format";
@@ -151,31 +151,55 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "wa
  */
 function Preview({ url, live }: { url: string; live: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
+  const [error, setError] = useState("");
 
   useEffect(() => {
     const element = video.current;
     if (!element || !url || !live) return;
 
+    setError("");
+
+    // hls.js FIRST, native only as the fallback. The reverse order looks
+    // reasonable but is a trap: canPlayType returns "", "maybe" or "probably",
+    // and Chrome and Edge answer "maybe" for HLS despite having no native
+    // support for it. "maybe" is truthy, so a canPlayType-first check hands the
+    // playlist to a browser that cannot decode it and never reaches hls.js —
+    // leaving a <video> with an unplayable source, which presents as a player
+    // whose controls do nothing at all.
+    if (Hls.isSupported()) {
+      const hls = new Hls({ liveDurationInfinity: true, lowLatencyMode: true });
+      hls.loadSource(url);
+      hls.attachMedia(element);
+
+      // The playlist genuinely disappears while the device changes hands
+      // between the idle monitor and a capture, so recover rather than die.
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (!data.fatal) return;
+
+        if (data.type === Hls.ErrorTypes.NETWORK_ERROR) {
+          setError("Lost the preview stream; reconnecting…");
+          hls.startLoad();
+        } else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+          setError("Preview decode error; recovering…");
+          hls.recoverMediaError();
+        } else {
+          setError(`Preview failed: ${data.details}`);
+          hls.destroy();
+        }
+      });
+
+      hls.on(Hls.Events.FRAG_LOADED, () => setError(""));
+
+      return () => hls.destroy();
+    }
+
+    // Safari and iOS: no MSE, but real native HLS.
     if (element.canPlayType("application/vnd.apple.mpegurl")) {
       element.src = url;
       return;
     }
 
-    if (!Hls.isSupported()) return;
-
-    const hls = new Hls({ liveDurationInfinity: true, lowLatencyMode: true });
-    hls.loadSource(url);
-    hls.attachMedia(element);
-
-    // The playlist disappears while the device changes hands between the idle
-    // monitor and a capture. Recover instead of leaving a dead player.
-    hls.on(Hls.Events.ERROR, (_, data) => {
-      if (!data.fatal) return;
-      if (data.type === Hls.ErrorTypes.NETWORK_ERROR) hls.startLoad();
-      else if (data.type === Hls.ErrorTypes.MEDIA_ERROR) hls.recoverMediaError();
-    });
-
-    return () => hls.destroy();
+    setError("This browser cannot play HLS.");
   }, [url, live]);
 
   if (!url)
@@ -189,5 +213,18 @@ function Preview({ url, live }: { url: string; live: boolean }) {
       </div>
     );
 
-  return <video ref={video} muted autoPlay playsInline controls />;
+  return (
+    <>
+      {/* Not muted by default: this is a monitor, and confirming the audio path
+          is half of what it is for. autoPlay is dropped with it — a browser will
+          refuse to autoplay with sound, and the resulting rejected play() looks
+          exactly like a broken player. The user presses play. */}
+      <video ref={video} playsInline controls />
+      {error && (
+        <div className="muted" style={{ marginTop: ".5rem", fontSize: ".8rem" }}>
+          {error}
+        </div>
+      )}
+    </>
+  );
 }

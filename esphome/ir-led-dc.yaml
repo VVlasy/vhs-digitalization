@@ -1,0 +1,113 @@
+# Dead-simple continuity test for the IR LED. No carrier, no protocol, no
+# modulation — D2 is just a GPIO that goes high and stays high.
+#
+# ir-test.yaml proves the firmware transmits (the log shows real LG frames going
+# out). This file exists to answer the only question left: does the LED emit?
+# A 38 kHz carrier burst is hard to catch on a camera; a steadily-lit LED is not,
+# and it can also be measured with a multimeter, which is definitive:
+#
+#   * Camera: use the phone's FRONT camera. Most rear cameras have an IR-cut
+#     filter that kills 940 nm almost entirely — the single most common reason
+#     a perfectly good IR LED looks dead.
+#   * Multimeter, DC volts across the LED: ~1.1–1.4 V means it is forward-biased
+#     and conducting, i.e. working and the right way round. ~0 V means it is
+#     reversed or open. ~3.3 V means the circuit is broken (LED open, or a lead
+#     not actually connected).
+#
+# Auto-off after 30 s: a bare LED on a GPIO has no current limiting beyond the
+# pin's own ~12 mA ceiling, and sustained DC is not what either part is for.
+
+substitutions:
+  device_name: ir-led-dc
+  ir_pin: D2
+
+esphome:
+  name: ${device_name}
+  friendly_name: IR LED DC test
+
+esp8266:
+  board: nodemcuv2
+
+logger:
+
+api:
+  encryption:
+    key: !secret ir_test_api_key
+
+ota:
+  - platform: esphome
+    password: !secret ir_test_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name} fallback"
+    password: !secret ir_test_ap_password
+
+captive_portal:
+
+web_server:
+  version: 1
+
+switch:
+  - platform: gpio
+    name: IR LED (solid on)
+    id: ir_led_dc
+    pin: ${ir_pin}
+    # Never resume lit after a reboot — this is a momentary diagnostic.
+    restore_mode: ALWAYS_OFF
+    on_turn_on:
+      - logger.log: "IR LED forced on — front camera, or measure Vf across it. Auto-off in 5 min."
+      # 5 minutes, not seconds: 11.7 mA DC is well inside what any IR emitter
+      # tolerates indefinitely, and a 30 s window turned out to be shorter than
+      # it takes to get a camera pointed at the thing.
+      # Mirror onto something visible, so a press is never ambiguous about
+      # whether the pin was actually driven while you were looking.
+      - switch.turn_on: onboard_led
+      - delay: 5min
+      - switch.turn_off: ir_led_dc
+    on_turn_off:
+      - switch.turn_off: onboard_led
+
+  # Sanity check on the board itself, independent of anything you wired. The
+  # NodeMCU's onboard LED is on GPIO2 and is active-low. If this one does not
+  # blink, the problem is the board or the flash, not your LED.
+  - platform: gpio
+    name: Onboard LED
+    id: onboard_led
+    pin:
+      number: GPIO2
+      inverted: true
+    restore_mode: ALWAYS_OFF
+
+# ---------------------------------------------------------------------------
+# Camera-free, multimeter-free liveness test.
+#
+# An LED is a diode, and every diode is a rough photodiode: illuminate the
+# junction and it generates a small voltage across itself, anode positive. So
+# the salvaged LED can be used to detect IR instead of emitting it, and the
+# ESP's own ADC reads the result.
+#
+# To use it, move the LED off D2 and put it straight across A0 and GND (drop the
+# 180R — it is a voltage measurement, there is no current to limit). Then fire a
+# known-working remote at it from a couple of centimetres and watch this sensor:
+#
+#   * Reading jumps while the remote transmits  -> the LED is intact, AND the
+#     lead currently on A0 is its ANODE. That settles both open questions at
+#     once, with no instrument beyond the board itself.
+#   * Dead flat under a remote, both ways round -> the junction is gone, and the
+#     LED did not survive being desoldered.
+#
+# Expect small numbers. The NodeMCU divides A0 by about 3.2, and photovoltaic
+# output is only a few hundred millivolts to begin with, so a hit may read as a
+# few hundredths of a volt. The change is the signal, not the absolute value —
+# note the resting figure first.
+# ---------------------------------------------------------------------------
+sensor:
+  - platform: adc
+    pin: A0
+    name: Photo probe (A0)
+    id: photo_probe
+    # Fast enough to catch a burst from a remote, which lasts tens of ms.
+    update_interval: 100ms

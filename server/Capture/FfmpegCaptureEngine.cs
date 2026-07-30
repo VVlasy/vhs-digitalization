@@ -52,9 +52,24 @@ public sealed class FfmpegCaptureEngine : ICaptureEngine
 
     public async Task<bool> HasSignalAsync(CancellationToken ct)
     {
-        // Grab a handful of frames rather than trusting a driver status flag: the
-        // em28xx status reporting is inconsistent across revisions, and "did frames
-        // actually arrive" is the question VERIFY_LOCK is really asking (§5).
+        // Ask the driver first. A frame grab cannot answer this question: with no
+        // sync lock the decoder still produces frames — flat grey ones — so ffmpeg
+        // exits successfully and VERIFY_LOCK would pass with nothing connected,
+        // which is precisely the failure it exists to catch (§5).
+        if (_options.VideoInputFormat == "v4l2")
+        {
+            var reported = await ReadV4l2SignalAsync(ct);
+            if (reported is not null)
+            {
+                if (reported == false)
+                    _log.LogInformation("Capture device reports no signal on input {Index}",
+                        _options.V4l2InputIndex);
+                return reported.Value;
+            }
+        }
+
+        // Fall back to a frame grab only when the driver will not say — better
+        // than nothing, but it only proves the device opens.
         var args = new List<string>
         {
             "-hide_banner", "-nostdin", "-loglevel", "error",
@@ -87,6 +102,68 @@ public sealed class FfmpegCaptureEngine : ICaptureEngine
             _log.LogWarning(ex, "Signal probe could not run");
             return false;
         }
+    }
+
+    /// <summary>
+    /// Reads the current input's signal status from the driver. Returns null when
+    /// it cannot be determined, which the caller treats as "ask something else"
+    /// rather than as "no signal".
+    /// </summary>
+    private async Task<bool?> ReadV4l2SignalAsync(CancellationToken ct)
+    {
+        try
+        {
+            // --get-input is a query, not an exclusive operation, so this works
+            // while the idle preview or a capture holds the device open.
+            var result = await ProcessRunner.RunAsync(
+                _options.V4l2CtlPath,
+                new[] { "-d", _options.VideoDevice, "--get-input" },
+                ct);
+
+            return result.Success ? ParseV4l2SignalStatus(result.StdOut) : null;
+        }
+        catch (Exception ex)
+        {
+            _log.LogDebug(ex, "Could not read V4L2 input status");
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Parses <c>v4l2-ctl --get-input</c>, e.g.
+    /// <c>Video input : 0 (Composite1: no signal, no hsync lock)</c> or
+    /// <c>Video input : 1 (S-Video: ok)</c>.
+    /// </summary>
+    internal static bool? ParseV4l2SignalStatus(string output)
+    {
+        if (string.IsNullOrWhiteSpace(output)) return null;
+
+        var open = output.IndexOf('(');
+        var close = output.LastIndexOf(')');
+        if (open < 0 || close <= open) return null;
+
+        // Only the parenthetical carries the status; the input's *name* must not
+        // be searched, or an input called "No Signal Input" would read as a verdict.
+        var inside = output[(open + 1)..close];
+        var colon = inside.IndexOf(':');
+        var status = (colon >= 0 ? inside[(colon + 1)..] : inside).Trim();
+
+        if (status.Length == 0) return null;
+
+        // Any explicit negative wins: the driver lists several, comma-separated.
+        if (status.Contains("no signal", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("no sync", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("no hsync", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("no h-sync", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("no vsync", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("no lock", StringComparison.OrdinalIgnoreCase)
+            || status.Contains("no power", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        if (status.Equals("ok", StringComparison.OrdinalIgnoreCase)) return true;
+
+        // Unrecognised wording — say nothing rather than guess either way.
+        return null;
     }
 
     public Task<ICaptureSession> StartAsync(
