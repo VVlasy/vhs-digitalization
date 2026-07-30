@@ -77,10 +77,20 @@ public sealed class CaptureOptions
     public int AudioSampleRate { get; set; } = 48_000;
 
     /// <summary>
-    /// Per-input packet queue. Too small and the second input starves and drifts;
-    /// the build plan calls for this to be set explicitly on both inputs (§3).
+    /// Per-input packet queue for video, in <em>frames</em>. The build plan calls
+    /// for this to be set explicitly on both inputs (§3), but the value matters:
+    /// a raw 720x576 yuyv422 frame is ~830 KB, so 1024 would reserve close to a
+    /// gigabyte of RAM for this queue alone. 64 frames is ~53 MB and is ample
+    /// buffer for a 25 fps source.
     /// </summary>
-    public int ThreadQueueSize { get; set; } = 1024;
+    public int VideoThreadQueueSize { get; set; } = 64;
+
+    /// <summary>
+    /// Per-input packet queue for audio. Audio packets are tiny, so this can be
+    /// generous — and it needs to be, because the audio device is separate and
+    /// must not starve while the video input is being serviced.
+    /// </summary>
+    public int AudioThreadQueueSize { get; set; } = 512;
 
     // ----- Detectors (build plan §4 layer 2) ---------------------------------
 

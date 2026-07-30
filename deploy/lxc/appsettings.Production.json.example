@@ -29,13 +29,13 @@
   "Capture": {
     "Simulate": false,
 
-    "// VideoDevice": "Confirm with: v4l2-ctl --list-devices. The em28xx exposes more than one node; the capture node is the one whose --list-inputs shows Composite/S-Video.",
+    "// VideoDevice": "Verified as /dev/video0 on <capture-host> (cx231xx). The driver exposes video0 and vbi0; the capture node is the one whose --list-inputs shows Composite/S-Video.",
     "VideoDevice": "/dev/video0",
 
-    "// V4l2InputIndex": "The S-Video input index from: v4l2-ctl -d /dev/video0 --list-inputs. Composite is explicitly not used.",
+    "// V4l2InputIndex": "Verified: input 1 is S-Video on this device. Composite (input 0) is explicitly not used.",
     "V4l2InputIndex": 1,
 
-    "// AudioDevice": "Confirm with: arecord -l. Leave empty ONLY if audio turns out to be muxed into the video device.",
+    "// AudioDevice": "Verified as hw:1,0 on <capture-host> (cx231xx exposes its own ALSA card). Confirm with: arecord -l.",
     "AudioDevice": "hw:1,0",
 
     "// PAL": "720x576 @ 25. For NTSC use 720x480, 30000/1001, and MasterFieldOrder tt.",

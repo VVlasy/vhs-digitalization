@@ -79,6 +79,26 @@ public class FfmpegArgsTests
     }
 
     [Fact]
+    public void Video_and_audio_queues_are_sized_independently()
+    {
+        // A raw 720x576 YUYV frame is ~830 KB, so a queue of 1024 would reserve
+        // most of a gigabyte for video alone. Audio packets are tiny, so that
+        // queue can be — and needs to be — much deeper.
+        var options = Options();
+        options.VideoThreadQueueSize = 64;
+        options.AudioThreadQueueSize = 512;
+
+        var args = FfmpegArgs.BuildCapture(options, Profile(), "/o/m.mkv", null);
+        var queues = args
+            .Select((a, i) => (a, i))
+            .Where(x => x.a == "-thread_queue_size")
+            .Select(x => args[x.i + 1])
+            .ToList();
+
+        Assert.Equal(new[] { "64", "512" }, queues);
+    }
+
+    [Fact]
     public void A_muxed_audio_device_produces_a_single_input()
     {
         var options = Options();

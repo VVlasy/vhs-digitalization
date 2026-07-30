@@ -49,23 +49,24 @@ lxc.mount.entry: /dev/video0 dev/video0 none bind,optional,create=file
 lxc.mount.entry: /dev/snd dev/snd none bind,optional,create=dir
 ```
 
-`/dev/video0` is a guess until phase 0 confirms it. On the host:
+On `<capture-host>` this dongle binds to **`cx231xx`**, not the `em28xx` the build
+plan expected, and presents `/dev/video0` plus ALSA card 1. Confirm on the host:
 
 ```bash
-dmesg | grep -i em28xx
-for d in /sys/class/video4linux/video*; do
+lsusb | grep -i avermedia
+for d in /sys/class/video4linux/*; do
   echo "/dev/$(basename "$d") -- $(cat "$d/name")"
 done
+cat /proc/asound/cards
 ```
 
-The em28xx driver usually creates more than one node. The capture node is the one
-whose `v4l2-ctl -d /dev/videoN --list-inputs` lists Composite and S-Video. If the
-dongle enumerates as `/dev/video1`, change both the mount entry above and
+The driver creates more than one node (`video0` and `vbi0`). The capture node is
+the one whose `v4l2-ctl -d /dev/videoN --list-inputs` lists Composite and S-Video.
+If it enumerates differently, change both the mount entry above and
 `Capture:VideoDevice`.
 
-> **If `dmesg` shows nothing for em28xx, stop here.** That is Route A failing, and
-> it is the open question that gates the entire project (build plan §3, §9 q1).
-> See `docs/phase-0.md`.
+> **If no V4L2 node appears at all, stop here.** That is Route A failing, and it
+> gates the entire project (build plan §3, §9 q1). See `docs/phase-0.md`.
 
 ## 3. Mount the TrueNAS share
 

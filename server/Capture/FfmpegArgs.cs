@@ -61,7 +61,7 @@ public static class FfmpegArgs
             args.AddRange(new[] { "-input_format", capture.PixelFormat });
         args.AddRange(new[] { "-video_size", capture.VideoSize });
         args.AddRange(new[] { "-framerate", capture.FrameRate });
-        args.AddRange(new[] { "-thread_queue_size", capture.ThreadQueueSize.ToString(CultureInfo.InvariantCulture) });
+        args.AddRange(new[] { "-thread_queue_size", capture.VideoThreadQueueSize.ToString(CultureInfo.InvariantCulture) });
         args.AddRange(new[] { "-i", capture.VideoDevice });
 
         // ----- audio input (separate device unless muxed) -----
@@ -70,7 +70,7 @@ public static class FfmpegArgs
             args.AddRange(new[] { "-f", capture.AudioInputFormat });
             args.AddRange(new[] { "-ac", capture.AudioChannels.ToString(CultureInfo.InvariantCulture) });
             args.AddRange(new[] { "-ar", capture.AudioSampleRate.ToString(CultureInfo.InvariantCulture) });
-            args.AddRange(new[] { "-thread_queue_size", capture.ThreadQueueSize.ToString(CultureInfo.InvariantCulture) });
+            args.AddRange(new[] { "-thread_queue_size", capture.AudioThreadQueueSize.ToString(CultureInfo.InvariantCulture) });
             args.AddRange(new[] { "-i", capture.AudioDevice });
         }
 

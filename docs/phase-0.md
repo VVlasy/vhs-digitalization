@@ -1,55 +1,58 @@
 # Phase 0 — capture proof
 
-**Nothing in this repository has passed phase 0.** The orchestrator is written and
-tested, but it has never seen the real dongle, the real deck or a real tape. Until
-the checklist below is complete on the actual hardware, treat every capture path
-default in `appsettings.json` as a guess.
-
 The gate, from the build plan: *one ffmpeg command that captures 10 minutes of a
 real tape to FFV1/MKV with synced audio and zero dropped frames.*
 
+**Q1 and Q2 are answered** — see below; the defaults in `appsettings.json` now
+match the real device rather than guessing at it. **Q3, Q4 and Q5 are still open,
+and the gate itself has not been run**, because it needs a deck and a tape.
+
 ---
 
-## Q1 — Does the EZMaker bind to `em28xx`? (blocks everything)
+## Q1 — Does the dongle bind to a V4L2 driver? ✅ Yes, but not `em28xx`
 
-On the Proxmox host that has the dongle:
+Verified on `<capture-host>`, 2026-07-30, inside LXC 101:
 
-```bash
-dmesg | grep -i em28xx
-for d in /sys/class/video4linux/video*; do
-  echo "/dev/$(basename "$d") -- $(cat "$d/name")"
-done
+```
+Bus 001 Device 004: ID 07ca:c039 AVerMedia Technologies, Inc. DVD EZMaker 7
+
+Driver name   : cx231xx          <-- NOT em28xx, as the build plan assumed
+Card type     : Conexant VIDEO GRABBER
+/dev/video0   : cx231xx #0 video
+/dev/vbi0     : cx231xx #0 vbi
 ```
 
-- **Nodes appear** → Route A. Continue.
-- **Nothing** → Route B (Windows VM + DirectShow). The orchestrator supports this:
-  set `Capture:VideoInputFormat` to `dshow` and `Capture:VideoDevice` to the
-  DirectShow filter name. The LXC deployment does not apply and the app runs in
-  the VM instead.
+**Route A works.** The build plan expected `em28xx`; this revision of the EZMaker 7
+carries a Conexant cx231xx instead. Nothing about the approach changes — it is a
+standard V4L2 device — but `dmesg | grep em28xx` returns nothing, which would look
+like Route A failing if you did not know to grep for `cx231xx`.
 
-Confirm which node is the capture node and select S-Video — **not** composite:
+Inputs, confirming the S-Video index:
 
-```bash
-v4l2-ctl -d /dev/video0 --list-inputs
-v4l2-ctl -d /dev/video0 --set-input=1
+```
+Input 0 : Composite1
+Input 1 : S-Video          <-- Capture:V4l2InputIndex = 1
+Video Standard = PAL-B/B1/G/H/I/D/D1/K
+Formats: [0] 'YUYV' (YUYV 4:2:2)   <-- the only format offered
 ```
 
-Record the S-Video index into `Capture:V4l2InputIndex`.
+So `720x576`, `25` fps, `yuyv422`, input `1`. As with any V4L2 device, the hardware
+MPEG-2 encoder is not exposed — raw capture and host-side encoding, which is what
+we want anyway.
 
-## Q2 — Is audio muxed, or on a separate ALSA device?
+## Q2 — Is audio muxed, or on a separate ALSA device? ✅ Separate
 
-```bash
-arecord -l
+```
+card 1: Cx231xxAudio [Cx231xx Audio], device 0: Cx231xx Audio [Conexant cx231xx Capture]
 ```
 
-If a separate capture device appears, that is the expected case: set
-`Capture:AudioDevice` (e.g. `hw:1,0`). If audio is muxed into the video node,
-set `Capture:AudioDevice` to `""` and the orchestrator builds a single-input
-command instead.
+Audio is on its own ALSA card, as expected: `Capture:AudioDevice = "hw:1,0"`. The
+orchestrator therefore builds a two-input ffmpeg command with an explicit
+`-thread_queue_size` on each.
 
-This is the main integration risk on Route A. **Verify A/V drift over a full
+This remains the main integration risk on Route A. **Verify A/V drift over a full
 three-hour tape before trusting it** — a few frames of drift at ten minutes
-becomes seconds by the end.
+becomes seconds by the end. Nothing verified so far exercises this.
 
 ## Q3 — Does the DVD section act as a pass-through TBC?
 
@@ -99,10 +102,12 @@ command for you — set the config and start a job — but to test the ffmpeg pa
 isolation first:
 
 ```bash
+v4l2-ctl -d /dev/video0 --set-input=1   # S-Video, not composite
+
 ffmpeg -hide_banner \
   -f v4l2 -input_format yuyv422 -video_size 720x576 -framerate 25 \
-    -thread_queue_size 1024 -i /dev/video0 \
-  -f alsa -ac 2 -ar 48000 -thread_queue_size 1024 -i hw:1,0 \
+    -thread_queue_size 64 -i /dev/video0 \
+  -f alsa -ac 2 -ar 48000 -thread_queue_size 512 -i hw:1,0 \
   -c:v ffv1 -level 3 -g 1 -slices 24 -slicecrc 1 -field_order bb \
   -c:a flac \
   -t 600 \
