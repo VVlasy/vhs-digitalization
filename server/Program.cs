@@ -140,6 +140,11 @@ using (var scope = app.Services.CreateScope())
     var db = scope.ServiceProvider.GetRequiredService<VhsDbContext>();
     await db.Database.EnsureCreatedAsync();
 
+    // EnsureCreated does nothing once a database exists, so an entity added in a
+    // later version would be queried against a table that was never created.
+    await SchemaGuard.EnsureTablesAsync(
+        db, scope.ServiceProvider.GetRequiredService<ILogger<VhsDbContext>>());
+
     if (!await db.DestinationProfiles.AnyAsync())
     {
         var root = app.Configuration["DefaultDestinationRoot"] ?? Path.Combine(dataDir, "captures");
