@@ -11,6 +11,7 @@ public class VhsDbContext : DbContext
     public DbSet<Job> Jobs => Set<Job>();
     public DbSet<DestinationProfile> DestinationProfiles => Set<DestinationProfile>();
     public DbSet<CaptureEvent> CaptureEvents => Set<CaptureEvent>();
+    public DbSet<Setting> Settings => Set<Setting>();
 
     protected override void OnModelCreating(ModelBuilder b)
     {
@@ -45,5 +46,7 @@ public class VhsDbContext : DbContext
         });
 
         b.Entity<Tape>().HasIndex(t => t.Status);
+
+        b.Entity<Setting>().HasKey(s => s.Key);
     }
 }

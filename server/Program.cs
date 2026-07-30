@@ -77,6 +77,14 @@ builder.Services.PostConfigure<OrchestratorOptions>(o =>
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddHttpClient();
 
+// Which capture input is selected. Seeded from configuration, then overridden by
+// the operator's last choice (restored from the database below) — it describes
+// how the rig is physically wired, so it belongs with the operator rather than
+// in a config file the application cannot write.
+builder.Services.AddSingleton(sp => new CaptureInputState(
+    sp.GetRequiredService<IOptions<CaptureOptions>>().Value.V4l2InputIndex));
+builder.Services.AddSingleton<CaptureInputService>();
+
 // ----- Deck. Simulated unless real hardware is configured, so the app runs on a
 // dev box with no ESP32 and no relay board attached. -----
 var simulateDeck = builder.Configuration.GetValue($"{DeckOptions.Section}:Simulate", false);
@@ -143,6 +151,9 @@ using (var scope = app.Services.CreateScope())
         });
         await db.SaveChangesAsync();
     }
+
+    // Restore the last-chosen capture input before anything opens the device.
+    await scope.ServiceProvider.GetRequiredService<CaptureInputService>().LoadPersistedAsync();
 }
 
 // ----- SPA + live preview -----

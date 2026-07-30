@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import Hls from "hls.js";
 import { api } from "../api";
 import { bytes, clock, deckStateName, elapsed, jobStateName } from "../format";
-import type { CaptureEventDto, CaptureStatus } from "../types";
+import type {
+  CaptureEventDto,
+  CaptureInput as CaptureInputDto,
+  CaptureStatus,
+} from "../types";
 
 interface Props {
   status: CaptureStatus | null;
@@ -116,11 +120,12 @@ export default function LivePanel({ status, events, connected, onAction }: Props
             )}
           </h2>
           <Preview url={status.previewUrl} live={status.previewLive} />
+          <InputSwitch running={running} signalLocked={status.signalLocked} />
           {status.previewLive && !status.signalLocked && !running && (
             <div className="muted" style={{ marginTop: ".5rem", fontSize: ".8rem" }}>
               The capture device is streaming, but reports no sync lock — a flat grey
               picture is what that looks like. Check the deck is powered on and playing,
-              and that the lead is in the input the rig is set to.
+              and try the other input above.
             </div>
           )}
         </div>
@@ -140,6 +145,80 @@ export default function LivePanel({ status, events, connected, onAction }: Props
         </div>
       </div>
     </>
+  );
+}
+
+/**
+ * Switches the capture card between Composite and S-Video.
+ *
+ * Which socket the deck is actually in is not something the software can work
+ * out — the driver only reports sync status for the input currently selected,
+ * and reports a misleading default "ok" for the others. So the way to settle it
+ * is to try one, look at the picture, and try the other.
+ */
+function InputSwitch({ running, signalLocked }: { running: boolean; signalLocked: boolean }) {
+  const [inputs, setInputs] = useState<CaptureInputDto[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let cancelled = false;
+    api.captureInputs().then(
+      (list) => !cancelled && setInputs(list),
+      () => !cancelled && setInputs([]),
+    );
+    return () => {
+      cancelled = true;
+    };
+    // Re-read when the signal state flips: switching input is how you chase it.
+  }, [signalLocked]);
+
+  async function select(index: number) {
+    setBusy(true);
+    setError("");
+    try {
+      setInputs(await api.selectCaptureInput(index));
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!inputs || inputs.length === 0) return null;
+
+  return (
+    <div style={{ marginTop: ".6rem" }}>
+      <div className="label" style={{ marginBottom: ".25rem" }}>
+        Capture input
+      </div>
+      <div className="row">
+        {inputs.map((input) => (
+          <button
+            key={input.index}
+            className={`action${input.isCurrent ? " primary" : ""}`}
+            // Switching mid-capture would change the source underneath the
+            // master being written.
+            disabled={busy || running || input.isCurrent}
+            title={running ? "Not while a capture is running" : `Switch to ${input.name}`}
+            onClick={() => select(input.index)}
+          >
+            {input.name}
+            {input.isCurrent && input.hasSignal !== null && (
+              <span className={`badge ${input.hasSignal ? "ok" : "warn"}`} style={{ marginLeft: ".4rem" }}>
+                {input.hasSignal ? "signal" : "no signal"}
+              </span>
+            )}
+          </button>
+        ))}
+        {busy && <span className="muted">switching…</span>}
+      </div>
+      {error && (
+        <div className="error" style={{ marginTop: ".4rem", fontSize: ".8rem" }}>
+          {error}
+        </div>
+      )}
+    </div>
   );
 }
 

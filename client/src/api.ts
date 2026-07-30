@@ -1,5 +1,6 @@
 import type {
   CaptureEventDto,
+  CaptureInput,
   CaptureStatus,
   Job,
   Profile,
@@ -70,6 +71,10 @@ export const api = {
 
   forceEnd: () => request<unknown>("/api/capture/force-end", { method: "POST" }),
   abort: () => request<unknown>("/api/capture/abort", { method: "POST" }),
+
+  captureInputs: () => request<CaptureInput[]>("/api/capture/inputs"),
+  selectCaptureInput: (index: number) =>
+    request<CaptureInput[]>(`/api/capture/inputs/${index}`, { method: "POST" }),
 
   deck: () => request<{ state: string }>("/api/deck"),
   sendTransport: (command: TransportCommand) =>

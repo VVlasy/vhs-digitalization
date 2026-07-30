@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Vhs.Api.Capture;
 using Vhs.Api.Data;
 using Vhs.Api.Deck;
 using Vhs.Api.Domain;
@@ -170,6 +171,44 @@ public static class OperationsEndpoints
             if (queue.CurrentJobId is null) return Results.BadRequest(new { error = "No capture is running." });
             queue.AbortCurrent();
             return Results.Ok(new { aborted = true });
+        });
+
+        // ------------------------------------------------------------- capture inputs
+
+        capture.MapGet("/inputs", async (CaptureInputService inputs, CancellationToken ct) =>
+            Results.Ok(await inputs.ListAsync(ct)));
+
+        capture.MapPost("/inputs/{index:int}", async (
+            int index,
+            CaptureInputService inputs,
+            IQueueController queue,
+            CancellationToken ct) =>
+        {
+            // Switching mid-capture would change the source underneath the master
+            // being written, and V4L2 would refuse anyway.
+            if (queue.CurrentJobId is not null)
+                return Results.BadRequest(new
+                {
+                    error = "A capture is running. Switching the input would change the source " +
+                            "underneath the master being written.",
+                });
+
+            var available = await inputs.ListAsync(ct);
+            if (available.Count > 0 && available.All(i => i.Index != index))
+                return Results.BadRequest(new
+                {
+                    error = $"The capture device has no input {index}.",
+                    available = available.Select(i => new { i.Index, i.Name }),
+                });
+
+            try
+            {
+                return Results.Ok(await inputs.SelectAsync(index, ct));
+            }
+            catch (CaptureToolException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         // ------------------------------------------------------------- manual override

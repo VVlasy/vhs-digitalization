@@ -100,6 +100,14 @@ export interface CaptureEventDto {
   detail: string;
 }
 
+export interface CaptureInput {
+  index: number;
+  name: string;
+  isCurrent: boolean;
+  /** Only populated for the current input; null for the others. */
+  hasSignal: boolean | null;
+}
+
 export const TRANSPORT_COMMANDS = [
   "SelectVhs",
   "Play",

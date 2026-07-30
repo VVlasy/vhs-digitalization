@@ -15,6 +15,7 @@ namespace Vhs.Api.Capture;
 public sealed class IdlePreviewService : BackgroundService
 {
     private readonly CaptureOptions _options;
+    private readonly CaptureInputState _input;
     private readonly ILogger<IdlePreviewService> _log;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
@@ -22,9 +23,13 @@ public sealed class IdlePreviewService : BackgroundService
     private int _suspendDepth;
     private bool _lastAttemptFailed;
 
-    public IdlePreviewService(IOptions<CaptureOptions> options, ILogger<IdlePreviewService> log)
+    public IdlePreviewService(
+        IOptions<CaptureOptions> options,
+        CaptureInputState input,
+        ILogger<IdlePreviewService> log)
     {
         _options = options.Value;
+        _input = input;
         _log = log;
     }
 
@@ -127,15 +132,15 @@ public sealed class IdlePreviewService : BackgroundService
         {
             if (IsSuspended || IsStreaming) return;
 
-            // Select S-Video before monitoring, for the same reason capture does:
-            // composite is explicitly not the input we use.
+            // Select the operator's chosen input before monitoring, so the monitor
+            // and a capture always look at the same thing.
             if (_options.SetV4l2InputBeforeCapture && _options.VideoInputFormat == "v4l2")
             {
                 try
                 {
                     await ProcessRunner.RunAsync(
                         _options.V4l2CtlPath,
-                        new[] { "-d", _options.VideoDevice, $"--set-input={_options.V4l2InputIndex}" },
+                        new[] { "-d", _options.VideoDevice, $"--set-input={_input.Current}" },
                         CancellationToken.None);
                 }
                 catch (Exception ex)

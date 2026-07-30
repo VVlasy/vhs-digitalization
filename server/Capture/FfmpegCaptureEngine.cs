@@ -13,15 +13,18 @@ namespace Vhs.Api.Capture;
 public sealed class FfmpegCaptureEngine : ICaptureEngine
 {
     private readonly CaptureOptions _options;
+    private readonly CaptureInputState _input;
     private readonly ILogger<FfmpegCaptureEngine> _log;
     private readonly ILoggerFactory _loggerFactory;
 
     public FfmpegCaptureEngine(
         IOptions<CaptureOptions> options,
+        CaptureInputState input,
         ILogger<FfmpegCaptureEngine> log,
         ILoggerFactory loggerFactory)
     {
         _options = options.Value;
+        _input = input;
         _log = log;
         _loggerFactory = loggerFactory;
     }
@@ -36,18 +39,18 @@ public sealed class FfmpegCaptureEngine : ICaptureEngine
             new[]
             {
                 "-d", _options.VideoDevice,
-                $"--set-input={_options.V4l2InputIndex.ToString(CultureInfo.InvariantCulture)}",
+                $"--set-input={_input.Current.ToString(CultureInfo.InvariantCulture)}",
             },
             ct);
 
         if (!result.Success)
             throw new CaptureToolException(
-                $"Could not select input {_options.V4l2InputIndex} (S-Video) on " +
+                $"Could not select input {_input.Current} on " +
                 $"{_options.VideoDevice}: {result.StdErr.Trim()}");
 
         _log.LogInformation(
-            "Selected V4L2 input {Index} (S-Video) on {Device}",
-            _options.V4l2InputIndex, _options.VideoDevice);
+            "Selected V4L2 input {Index} on {Device}",
+            _input.Current, _options.VideoDevice);
     }
 
     public async Task<bool> HasSignalAsync(CancellationToken ct)
@@ -63,7 +66,7 @@ public sealed class FfmpegCaptureEngine : ICaptureEngine
             {
                 if (reported == false)
                     _log.LogInformation("Capture device reports no signal on input {Index}",
-                        _options.V4l2InputIndex);
+                        _input.Current);
                 return reported.Value;
             }
         }
