@@ -28,12 +28,21 @@ apt-get update -qq
 apt-get install -y --no-install-recommends \
     ca-certificates curl git ffmpeg v4l-utils alsa-utils
 
-log "Installing the .NET 8 runtime and SDK"
-if ! command -v dotnet >/dev/null; then
+log "Installing the .NET 8 SDK"
+DOTNET_ROOT=/usr/share/dotnet
+DOTNET="$DOTNET_ROOT/dotnet"
+if [[ ! -x "$DOTNET" ]]; then
     curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh
-    bash /tmp/dotnet-install.sh --channel 8.0 --install-dir /usr/share/dotnet
-    ln -sf /usr/share/dotnet/dotnet /usr/local/bin/dotnet
+    bash /tmp/dotnet-install.sh --channel 8.0 --install-dir "$DOTNET_ROOT"
 fi
+# Both locations: /usr/local/bin for interactive shells, /usr/bin because
+# `pct exec` runs with a minimal PATH that does not include /usr/local/bin.
+ln -sf "$DOTNET" /usr/local/bin/dotnet
+ln -sf "$DOTNET" /usr/bin/dotnet
+# Everything below invokes "$DOTNET" directly rather than relying on PATH.
+export DOTNET_ROOT
+export DOTNET_CLI_TELEMETRY_OPTOUT=1
+export DOTNET_NOLOGO=1
 
 log "Creating the service account"
 id -u "$APP_USER" >/dev/null 2>&1 || useradd --system --create-home --shell /usr/sbin/nologin "$APP_USER"
@@ -54,7 +63,11 @@ fi
 (cd "$BUILD_DIR/client" && npm ci && npm run build)
 
 log "Publishing the server"
-dotnet publish "$BUILD_DIR/server/Vhs.Api.csproj" -c Release -o "$APP_DIR" /p:UseAppHost=false
+# Replace the tree wholesale so a removed file from a previous version cannot
+# linger. Config and data live elsewhere and are untouched.
+mkdir -p "$APP_DIR"
+rm -rf "${APP_DIR:?}"/*
+"$DOTNET" publish "$BUILD_DIR/server/Vhs.Api.csproj" -c Release -o "$APP_DIR" /p:UseAppHost=false
 
 log "Preparing directories"
 mkdir -p "$DATA_DIR" "$CONF_DIR"
