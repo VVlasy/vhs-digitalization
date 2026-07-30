@@ -1,0 +1,47 @@
+[Unit]
+Description=VHS digitising rig orchestrator
+Documentation=https://github.com/VVlasy/vhs-digitalization
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=vhs
+Group=vhs
+# video/audio for the capture device, and whatever group owns the NAS mount.
+SupplementaryGroups=video audio
+
+WorkingDirectory=/opt/vhs-digitalization
+ExecStart=/usr/local/bin/dotnet /opt/vhs-digitalization/Vhs.Api.dll
+
+Environment=ASPNETCORE_ENVIRONMENT=Production
+Environment=ASPNETCORE_URLS=http://0.0.0.0:8080
+Environment=DOTNET_PRINT_TELEMETRY_MESSAGE=false
+Environment=DataDir=/var/lib/vhs-digitalization
+# Secrets and host-specific settings live outside the deployed tree, so an
+# upgrade (which replaces /opt/vhs-digitalization wholesale) never touches them.
+Environment=VHS_CONFIG_FILE=/etc/vhs-digitalization/appsettings.Production.json
+
+# Restart on failure, but never so fast that a misconfigured deck turns into a
+# tight loop of power-cycling relays.
+Restart=on-failure
+RestartSec=30
+
+# A capture in flight must be allowed to finish flushing the Matroska container.
+# Killing ffmpeg mid-write truncates a master that took three hours to make.
+KillSignal=SIGINT
+TimeoutStopSec=120
+
+# Hardening. Device access is deliberately NOT restricted: the whole point of
+# this host is /dev/video0 and /dev/snd.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+ReadWritePaths=/var/lib/vhs-digitalization
+
+[Install]
+WantedBy=multi-user.target

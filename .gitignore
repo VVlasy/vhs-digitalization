@@ -1,0 +1,31 @@
+# Build output
+bin/
+obj/
+dist/
+node_modules/
+server/wwwroot/
+
+# Local runtime data (SQLite db, captures, logs)
+server/data/
+data/
+*.mkv
+*.framemd5
+
+# Coverage
+coverage/
+TestResults/
+*.lcov
+*.cobertura.xml
+
+# IDE
+.vs/
+.idea/
+*.user
+*.suo
+
+# Env / secrets — never commit
+.env
+.env.*
+k8s/**/values-production.yaml
+k8s/**/values-staging.yaml
+!k8s/**/values-*.yaml.example

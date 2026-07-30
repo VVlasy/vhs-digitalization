@@ -1,0 +1,47 @@
+{{- $fullName := include "vhs.fullname" . -}}
+{{- if not .Values.backend.address -}}
+{{- fail "backend.address is required: set it to the IPv4 address of the LXC running the orchestrator (see deploy/lxc/README.md)." -}}
+{{- end -}}
+{{- if not (regexMatch "^([0-9]{1,3}\\.){3}[0-9]{1,3}$" .Values.backend.address) -}}
+{{- fail (printf "backend.address must be an IPv4 address, got %q. EndpointSlice cannot take a DNS name." .Values.backend.address) -}}
+{{- end }}
+# A Service with no selector: nothing in this cluster runs the application. The
+# endpoints below are supplied manually and point off-cluster at the LXC.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  type: {{ .Values.service.type }}
+  ports:
+    # The name must match the EndpointSlice port name below, or the Service
+    # resolves to no endpoint at all.
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: {{ .Values.backend.port }}
+      protocol: TCP
+---
+apiVersion: discovery.k8s.io/v1
+kind: EndpointSlice
+metadata:
+  name: {{ $fullName }}-external
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+    # This label is what binds the slice to the Service above.
+    kubernetes.io/service-name: {{ $fullName }}
+addressType: IPv4
+ports:
+  - name: http
+    port: {{ .Values.backend.port }}
+    protocol: TCP
+endpoints:
+  - addresses:
+      - {{ .Values.backend.address | quote }}
+    conditions:
+      # Nothing health-checks an off-cluster endpoint, so it is always advertised
+      # as ready. When the rig is off, Traefik gets a connection refused and the
+      # errors middleware serves the maintenance page — which is the intended
+      # behaviour, not a failure to detect.
+      ready: true

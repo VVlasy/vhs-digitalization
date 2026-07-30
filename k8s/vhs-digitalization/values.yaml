@@ -1,0 +1,87 @@
+# Default values for vhs-digitalization.
+#
+# This chart does NOT run the application. The orchestrator needs the USB capture
+# dongle, so it runs in an LXC on the Proxmox host that physically has it (see
+# deploy/lxc). What this chart does is give that container a public hostname with
+# TLS, using the cluster's existing Traefik + cert-manager, by pointing a
+# selectorless Service at the LXC's address.
+#
+#   browser ──► Traefik ──► Service (no selector) ──► EndpointSlice ──► LXC:8080
+
+nameOverride: ""
+fullnameOverride: "vhs-digitalization"
+
+# ---------------------------------------------------------------------------
+# The capture host. This is the whole point of the chart, and there is no sane
+# default — set it at deploy time.
+# ---------------------------------------------------------------------------
+backend:
+  # IPv4 address of the LXC on the Proxmox host. A DNS name will NOT work here:
+  # EndpointSlice addresses must be IPs.
+  #
+  # Give the container a static lease. If this address changes and this value
+  # does not, the site silently serves the maintenance page instead of failing
+  # loudly, which is a confusing way to find out.
+  address: ""
+  port: 8080
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: true
+  className: traefik
+  host: vhs.example.com
+  aliases: []
+
+  tls:
+    enabled: true
+    clusterIssuer: letsencrypt-prod
+    secretName: ""   # defaults to <fullname>-tls when empty
+
+  # traefik.io/v1alpha1 for Traefik v2.10+/v3; traefik.containo.us/v1alpha1 for older v2.
+  traefikApiVersion: traefik.io/v1alpha1
+
+  annotations: {}
+
+# ---------------------------------------------------------------------------
+# Access control. The rig can power-cycle a mains relay and drive a tape deck, so
+# it should not be openly reachable. Traefik basic auth is the minimum; prefer
+# forwardAuth against Authentik if that is already running.
+# ---------------------------------------------------------------------------
+auth:
+  # "none" | "basic" | "forward"
+  mode: basic
+
+  basic:
+    # htpasswd lines, e.g. "victor:$apr1$...". Supply at deploy time; never commit.
+    # Generate with: htpasswd -nB victor
+    users: []
+    # Reference an existing Secret with a `users` key instead of templating one.
+    existingSecret: ""
+
+  forward:
+    # e.g. https://auth.example.com/outpost.goauthentik.io/auth/traefik
+    address: ""
+    trustForwardHeader: true
+    authResponseHeaders:
+      - X-authentik-username
+      - X-authentik-groups
+
+# ---------------------------------------------------------------------------
+# A small always-on page Traefik serves when the rig is unreachable. The capture
+# host is deliberately powered off between batches, so "no available server" is
+# the normal state rather than an incident — this turns it into a clear message.
+# ---------------------------------------------------------------------------
+maintenancePage:
+  enabled: true
+  image: nginx:1.27-alpine
+  # 503 is Traefik's no-available-server case; 502/504 cover a host that is
+  # booting or dying.
+  status: "502-504"
+  html: ""
+
+# The capture host is on the LAN; restrict who may reach it through the ingress.
+# Empty list disables the filter.
+allowedSourceRanges: []

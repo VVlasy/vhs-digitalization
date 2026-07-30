@@ -1,0 +1,70 @@
+{{- $fullName := include "vhs.fullname" . -}}
+{{- $api := .Values.ingress.traefikApiVersion -}}
+
+{{- if .Values.allowedSourceRanges }}
+apiVersion: {{ $api }}
+kind: Middleware
+metadata:
+  name: {{ $fullName }}-ipallow
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  ipAllowList:
+    sourceRange:
+      {{- toYaml .Values.allowedSourceRanges | nindent 6 }}
+---
+{{- end }}
+
+{{- if eq .Values.auth.mode "basic" }}
+{{- if not (or .Values.auth.basic.users .Values.auth.basic.existingSecret) }}
+{{- fail "auth.mode is 'basic' but no auth.basic.users or auth.basic.existingSecret was supplied. Set auth.mode=none to publish the rig without authentication." }}
+{{- end }}
+{{- if not .Values.auth.basic.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullName }}-auth
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  users: |
+    {{- range .Values.auth.basic.users }}
+    {{ . }}
+    {{- end }}
+---
+{{- end }}
+apiVersion: {{ $api }}
+kind: Middleware
+metadata:
+  name: {{ $fullName }}-auth
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  basicAuth:
+    secret: {{ .Values.auth.basic.existingSecret | default (printf "%s-auth" $fullName) }}
+---
+{{- else if eq .Values.auth.mode "forward" }}
+{{- if not .Values.auth.forward.address }}
+{{- fail "auth.mode is 'forward' but auth.forward.address is empty." }}
+{{- end }}
+apiVersion: {{ $api }}
+kind: Middleware
+metadata:
+  name: {{ $fullName }}-auth
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  forwardAuth:
+    address: {{ .Values.auth.forward.address | quote }}
+    trustForwardHeader: {{ .Values.auth.forward.trustForwardHeader }}
+    authResponseHeaders:
+      {{- toYaml .Values.auth.forward.authResponseHeaders | nindent 6 }}
+---
+{{- end }}
+
+{{- if eq .Values.auth.mode "none" }}
+# No authentication middleware is rendered. Note that the rig can switch a mains
+# relay and drive a tape deck, so this is only reasonable when the ingress is
+# already restricted by allowedSourceRanges or a network boundary.
+{{- end }}

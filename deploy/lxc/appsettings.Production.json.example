@@ -1,0 +1,56 @@
+{
+  "// This file": "Lives at /etc/vhs-digitalization/appsettings.Production.json, outside the deployed tree, and is loaded via VHS_CONFIG_FILE. It contains a Home Assistant token — keep it 0640 root:vhs.",
+
+  "DataDir": "/var/lib/vhs-digitalization",
+
+  "// DefaultDestinationRoot": "Seeds the 'Default' destination profile on first start only. Change it later in the UI, not here.",
+  "DefaultDestinationRoot": "/mnt/archive/vhs",
+
+  "Deck": {
+    "Simulate": false,
+    "BaseUrl": "http://homeassistant.lan:8123",
+    "Token": "REPLACE-WITH-A-LONG-LIVED-ACCESS-TOKEN",
+
+    "// Entities": "Created by esphome/vhs-deck.yaml. Confirm the exact ids in Home Assistant — ESPHome prefixes them with the device name.",
+    "MainsSwitchEntity": "switch.vhs_deck_mains",
+    "PlaySensorEntity": "binary_sensor.vhs_deck_play",
+    "WindingSensorEntity": "binary_sensor.vhs_deck_winding",
+    "CommandEntities": {
+      "Stop": "button.vhs_deck_stop",
+      "Pause": "button.vhs_deck_pause",
+      "Play": "button.vhs_deck_play",
+      "Rewind": "button.vhs_deck_rewind",
+      "FastForward": "button.vhs_deck_fast_forward",
+      "Record": "button.vhs_deck_record",
+      "SelectVhs": "button.vhs_deck_select_vhs"
+    }
+  },
+
+  "Capture": {
+    "Simulate": false,
+
+    "// VideoDevice": "Confirm with: v4l2-ctl --list-devices. The em28xx exposes more than one node; the capture node is the one whose --list-inputs shows Composite/S-Video.",
+    "VideoDevice": "/dev/video0",
+
+    "// V4l2InputIndex": "The S-Video input index from: v4l2-ctl -d /dev/video0 --list-inputs. Composite is explicitly not used.",
+    "V4l2InputIndex": 1,
+
+    "// AudioDevice": "Confirm with: arecord -l. Leave empty ONLY if audio turns out to be muxed into the video device.",
+    "AudioDevice": "hw:1,0",
+
+    "// PAL": "720x576 @ 25. For NTSC use 720x480, 30000/1001, and MasterFieldOrder tt.",
+    "VideoSize": "720x576",
+    "FrameRate": "25",
+    "MasterFieldOrder": "bb",
+
+    "MaxCaptureMinutes": 195,
+    "SuspectedEndGraceSeconds": 60,
+    "EnableHlsPreview": true
+  },
+
+  "Orchestrator": {
+    "// StagingDirectory": "Captures are written here and moved to the destination only after checksumming. Must be on a disk with room for a whole master (~40 GB/hour) and ideally NOT on the NAS.",
+    "StagingDirectory": "/var/lib/vhs-digitalization/staging",
+    "RewindAfterCapture": true
+  }
+}

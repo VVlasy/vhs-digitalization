@@ -1,0 +1,30 @@
+# Copy to values-production.yaml (git-ignored) or paste into Rancher's values
+# editor. Nothing here is secret except the basic-auth hashes.
+
+backend:
+  # Static address of the LXC on the Proxmox host that has the capture dongle.
+  # Must be an IP — EndpointSlice does not accept DNS names.
+  address: "192.168.1.50"
+  port: 8080
+
+ingress:
+  host: vhs.example.com
+  tls:
+    enabled: true
+    clusterIssuer: letsencrypt-prod
+
+auth:
+  mode: basic
+  basic:
+    # Generate with:  htpasswd -nB victor
+    # The $ signs must survive Helm: pass via --values, not --set.
+    users:
+      - "victor:$2y$05$REPLACE_ME"
+
+# Optional: also refuse anything that is not from the LAN or the VPN.
+# allowedSourceRanges:
+#   - 192.168.1.0/24
+#   - 10.8.0.0/24
+
+maintenancePage:
+  enabled: true

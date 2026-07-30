@@ -1,0 +1,101 @@
+{{- if and .Values.ingress.enabled .Values.maintenancePage.enabled }}
+{{- $fullName := include "vhs.fullname" . -}}
+{{- $html := .Values.maintenancePage.html | default (include "vhs.maintenanceHtml" .) -}}
+{{- $conf := include "vhs.maintenanceNginxConf" . -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ $fullName }}-maintenance
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+data:
+  index.html: |-
+{{ $html | indent 4 }}
+  default.conf: |-
+{{ $conf | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-maintenance
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "vhs.maintenanceSelectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "vhs.maintenanceSelectorLabels" . | nindent 8 }}
+      annotations:
+        # subPath mounts do not pick up ConfigMap updates, so roll the pod when
+        # the page or the nginx config changes.
+        checksum/content: {{ printf "%s%s" $html $conf | sha256sum }}
+    spec:
+      containers:
+        - name: nginx
+          image: {{ .Values.maintenancePage.image | quote }}
+          ports:
+            - name: http
+              containerPort: 80
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+          volumeMounts:
+            - name: content
+              mountPath: /usr/share/nginx/html/index.html
+              subPath: index.html
+              readOnly: true
+            - name: content
+              mountPath: /etc/nginx/conf.d/default.conf
+              subPath: default.conf
+              readOnly: true
+      volumes:
+        - name: content
+          configMap:
+            name: {{ $fullName }}-maintenance
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-maintenance
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  selector:
+    {{- include "vhs.maintenanceSelectorLabels" . | nindent 4 }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: 80
+      protocol: TCP
+---
+apiVersion: {{ .Values.ingress.traefikApiVersion }}
+kind: Middleware
+metadata:
+  name: {{ $fullName }}-maintenance
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+spec:
+  # Turns Traefik's raw "no available server" into a readable page when the
+  # capture host is powered off — which is its normal state between batches.
+  # The original status code is preserved for anything that cares.
+  errors:
+    status:
+      - {{ .Values.maintenancePage.status | quote }}
+    service:
+      name: {{ $fullName }}-maintenance
+      port: 80
+    query: "/"
+{{- end }}

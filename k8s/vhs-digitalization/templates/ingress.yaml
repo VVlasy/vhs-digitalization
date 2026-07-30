@@ -1,0 +1,49 @@
+{{- if .Values.ingress.enabled }}
+{{- $fullName := include "vhs.fullname" . -}}
+{{- $hosts := prepend .Values.ingress.aliases .Values.ingress.host -}}
+{{- $tls := .Values.ingress.tls -}}
+{{- $mw := include "vhs.middlewares" . -}}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "vhs.labels" . | nindent 4 }}
+  annotations:
+    {{- if and $tls.enabled $tls.clusterIssuer }}
+    cert-manager.io/cluster-issuer: {{ $tls.clusterIssuer | quote }}
+    {{- end }}
+    {{- if $mw }}
+    traefik.ingress.kubernetes.io/router.middlewares: {{ $mw }}
+    {{- end }}
+    {{- with .Values.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- if .Values.ingress.className }}
+  ingressClassName: {{ .Values.ingress.className }}
+  {{- end }}
+  {{- if $tls.enabled }}
+  tls:
+    - hosts:
+        {{- range $hosts }}
+        - {{ . | quote }}
+        {{- end }}
+      secretName: {{ $tls.secretName | default (printf "%s-tls" $fullName) }}
+  {{- end }}
+  rules:
+    {{- range $hosts }}
+    - host: {{ . | quote }}
+      http:
+        paths:
+          # One prefix rule covering the SPA, /api, the /hub WebSocket and the
+          # /preview HLS segments — they are all served by the same process.
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ $fullName }}
+                port:
+                  number: {{ $.Values.service.port }}
+    {{- end }}
+{{- end }}

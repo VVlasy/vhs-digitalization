@@ -1,0 +1,11 @@
+apiVersion: v2
+name: vhs-digitalization
+description: >-
+  Public hostname for the VHS digitising rig. The application itself runs in an
+  LXC on the Proxmox host that has the capture dongle; this chart only publishes
+  it — Service, EndpointSlice, Traefik Ingress and cert-manager TLS.
+type: application
+# CI overrides version -> 0.1.<run_number>; appVersion tracks the app's git SHA
+# for traceability, but no image is deployed by this chart.
+version: 0.1.0
+appVersion: ""

@@ -1,0 +1,95 @@
+# Verification gate for PRs and feature branches: type-check and build the SPA,
+# build and test the orchestrator, and prove the Helm chart still renders.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: client/package-lock.json
+      - name: Install dependencies
+        run: npm ci
+        working-directory: client
+      - name: Type-check & build
+        run: npm run build
+        working-directory: client
+      - name: Unit tests
+        run: npm run test:coverage
+        working-directory: client
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: client-coverage
+          path: client/coverage/
+          if-no-files-found: ignore
+
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - name: Build
+        run: dotnet build server/Vhs.Api.csproj -c Release
+      - name: Unit tests
+        run: >
+          dotnet test server.Tests/Vhs.Api.Tests.csproj -c Release
+          /p:CollectCoverage=true
+          /p:CoverletOutput=./coverage/
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: server-coverage
+          path: server.Tests/coverage/
+          if-no-files-found: ignore
+
+  chart:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+      - name: Lint
+        run: helm lint k8s/vhs-digitalization --set backend.address=192.168.1.50 --set auth.mode=none
+      - name: Render
+        run: |
+          helm template vhs k8s/vhs-digitalization --namespace vhs \
+            --set backend.address=192.168.1.50 \
+            --set 'auth.basic.users[0]=user:hash' \
+            --set 'allowedSourceRanges[0]=192.168.1.0/24' > /dev/null
+      - name: The required-value guards must actually fail
+        run: |
+          # A chart that silently accepts a missing or non-IP backend address
+          # would publish a hostname that resolves to nothing.
+          if helm template vhs k8s/vhs-digitalization --set auth.mode=none >/dev/null 2>&1; then
+            echo "::error::chart rendered without backend.address"; exit 1
+          fi
+          if helm template vhs k8s/vhs-digitalization --set auth.mode=none \
+               --set backend.address=not-an-ip >/dev/null 2>&1; then
+            echo "::error::chart accepted a DNS name as backend.address"; exit 1
+          fi
+          echo "Guards fire as expected."
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check the LXC installer
+        run: shellcheck deploy/lxc/install.sh

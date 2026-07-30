@@ -1,0 +1,140 @@
+# Publishes two artefacts on every push to main:
+#
+#   1. A container image (ghcr.io/vvlasy/vhs-digitalization). The primary
+#      deployment is an LXC on the capture host — see deploy/lxc — but the image
+#      is the same application and is useful for running it under Docker on that
+#      host, or for testing without a build toolchain.
+#   2. A versioned Helm chart for the ingress that fronts the rig, to both GHCR
+#      (OCI) and a GitHub Pages Helm repo, mirroring vvlasy-portfolio-page.
+#
+# The cluster apply stays manual via Rancher: this chart points at a fixed LXC
+# address, and re-pointing production traffic should be a deliberate act.
+name: Build and deploy
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**.md'
+  workflow_dispatch:
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE: ghcr.io/vvlasy/vhs-digitalization
+  CHART_DIR: k8s/vhs-digitalization
+  OCI_REPO: oci://ghcr.io/vvlasy/charts
+  PAGES_URL: https://vvlasy.github.io/vhs-digitalization
+
+permissions:
+  contents: read
+
+jobs:
+  build-image:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      short_sha: ${{ steps.vars.outputs.short_sha }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compute short SHA
+        id: vars
+        run: echo "short_sha=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          build-args: |
+            APP_VERSION=0.1.${{ github.run_number }}
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ steps.vars.outputs.short_sha }}
+            ${{ env.IMAGE }}:latest
+          cache-from: type=gha,scope=app
+          cache-to: type=gha,scope=app,mode=max
+
+  package-chart:
+    needs: build-image
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+      pages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Helm
+        uses: azure/setup-helm@v4
+        with:
+          version: v3.16.3
+
+      - name: Stamp chart version and appVersion
+        env:
+          SHORT_SHA: ${{ needs.build-image.outputs.short_sha }}
+        run: |
+          sed -i -E "s/^version:.*/version: 0.1.${{ github.run_number }}/" "$CHART_DIR/Chart.yaml"
+          sed -i -E "s/^appVersion:.*/appVersion: \"${SHORT_SHA}\"/" "$CHART_DIR/Chart.yaml"
+          cat "$CHART_DIR/Chart.yaml"
+
+      - name: Lint chart
+        run: helm lint "$CHART_DIR" --set backend.address=192.168.1.50 --set auth.mode=none
+
+      - name: Helm registry login (GHCR)
+        run: echo "${{ secrets.GITHUB_TOKEN }}" | helm registry login ghcr.io -u ${{ github.actor }} --password-stdin
+
+      - name: Package and push OCI chart
+        run: |
+          helm package "$CHART_DIR" -d .helm-packages
+          helm push .helm-packages/*.tgz "$OCI_REPO"
+
+      - name: Assemble Pages Helm repo
+        run: |
+          mkdir -p public
+          # Pull the existing index so older chart versions survive a redeploy.
+          if curl -fsSL "$PAGES_URL/index.yaml" -o public/index.yaml; then
+            grep -oE 'https?://[^ ]+\.tgz' public/index.yaml | sort -u | while read -r url; do
+              curl -fsSL "$url" -o "public/$(basename "$url")" || echo "warn: could not fetch $url"
+            done
+          else
+            echo "No existing index.yaml (first publish)."
+          fi
+          cp .helm-packages/*.tgz public/
+          if [ -f public/index.yaml ]; then
+            helm repo index public --url "$PAGES_URL" --merge public/index.yaml
+          else
+            helm repo index public --url "$PAGES_URL"
+          fi
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: public
+
+  deploy-pages:
+    needs: package-chart
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deploy
+        uses: actions/deploy-pages@v4

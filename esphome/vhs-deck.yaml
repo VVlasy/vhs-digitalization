@@ -1,0 +1,244 @@
+# ESPHome config for the VHS deck controller (build plan phase 1).
+#
+# Provides, to Home Assistant:
+#   * one button per transport command (IR out, Sony SIRC 12-bit, address 11 = VTR3)
+#   * a binary sensor reflecting the front-panel PLAY segment (phototransistor)
+#   * an optional second sensor over the REW/FF segment
+#   * a switch for deck mains via relay channel 1
+#
+# The orchestrator only ever calls the HA services these entities expose — it never
+# talks to this device directly (build plan §5).
+#
+# BEFORE FIRST USE, two things must be resolved on real hardware:
+#   1. The VHS source-select code. It is NOT in the standard SIRC table (§9 q4).
+#      Uncomment the `remote_receiver` block below, point the original remote at
+#      the IR receiver, press the source/input button, and copy the dumped code
+#      into `button.vhs_deck_select_vhs`.
+#   2. The phototransistor thresholds. Watch the raw `vfd_play_level` sensor with
+#      the deck stopped and then playing, and set the thresholds to sit between
+#      the two readings — the defaults here are placeholders.
+
+substitutions:
+  device_name: vhs-deck
+  # Sony SIRC device address 11 = VTR3 (the VHS section of a combo deck).
+  sirc_address: "11"
+
+esphome:
+  name: ${device_name}
+  friendly_name: VHS Deck
+
+esp32:
+  board: esp32dev
+  framework:
+    type: esp-idf
+
+logger:
+
+api:
+  encryption:
+    key: !secret vhs_deck_api_key
+
+ota:
+  - platform: esphome
+    password: !secret vhs_deck_ota_password
+
+wifi:
+  ssid: !secret wifi_ssid
+  password: !secret wifi_password
+  ap:
+    ssid: "${device_name} fallback"
+    password: !secret vhs_deck_ap_password
+
+captive_portal:
+
+# ---------------------------------------------------------------------------
+# IR transmitter. LED on GPIO4 through a driver transistor — an ESP32 pin cannot
+# source enough current for usable range on its own.
+# ---------------------------------------------------------------------------
+remote_transmitter:
+  pin: GPIO4
+  # SIRC specifies a 40 kHz carrier at ~1/3 duty.
+  carrier_duty_percent: 33%
+
+# ---------------------------------------------------------------------------
+# IR receiver — only needed while capturing the source-select code (§9 q4).
+# Leave commented in normal operation; the dump is very noisy in the log.
+# ---------------------------------------------------------------------------
+# remote_receiver:
+#   pin:
+#     number: GPIO5
+#     inverted: true
+#     mode:
+#       input: true
+#       pullup: true
+#   dump: all
+#   tolerance: 55%
+
+# ---------------------------------------------------------------------------
+# Transport buttons. Each frame is sent 3 times at 45 ms spacing (§2.1) — one
+# frame is routinely missed by a consumer IR receiver.
+#
+# `data` is the 12-bit frame: (address << 7) | command. Kept as a computed
+# lambda-free literal per button so the values are greppable against
+# server/Deck/SircCommand.cs.
+#   Stop 0x18 -> 1432   Pause 0x19 -> 1433   Play  0x1A -> 1434
+#   Rew  0x1B -> 1435   FF    0x1C -> 1436   Recrd 0x2E -> 1454
+# ---------------------------------------------------------------------------
+button:
+  - platform: template
+    name: Stop
+    id: vhs_deck_stop
+    on_press:
+      - remote_transmitter.transmit_sony:
+          data: 1432
+          nbits: 12
+          repeat:
+            times: 3
+            wait_time: 45ms
+
+  - platform: template
+    name: Pause
+    id: vhs_deck_pause
+    on_press:
+      - remote_transmitter.transmit_sony:
+          data: 1433
+          nbits: 12
+          repeat:
+            times: 3
+            wait_time: 45ms
+
+  - platform: template
+    name: Play
+    id: vhs_deck_play
+    on_press:
+      - remote_transmitter.transmit_sony:
+          data: 1434
+          nbits: 12
+          repeat:
+            times: 3
+            wait_time: 45ms
+
+  - platform: template
+    name: Rewind
+    id: vhs_deck_rewind
+    on_press:
+      - remote_transmitter.transmit_sony:
+          data: 1435
+          nbits: 12
+          repeat:
+            times: 3
+            wait_time: 45ms
+
+  - platform: template
+    name: Fast Forward
+    id: vhs_deck_fast_forward
+    on_press:
+      - remote_transmitter.transmit_sony:
+          data: 1436
+          nbits: 12
+          repeat:
+            times: 3
+            wait_time: 45ms
+
+  - platform: template
+    name: Record
+    id: vhs_deck_record
+    on_press:
+      - remote_transmitter.transmit_sony:
+          data: 1454
+          nbits: 12
+          repeat:
+            times: 3
+            wait_time: 45ms
+
+  # PLACEHOLDER — replace with the code captured from the original remote.
+  # Until this is real, the deck's section is not actually being selected and
+  # the orchestrator's SELECT_VHS step is a no-op that will still "succeed".
+  - platform: template
+    name: Select VHS
+    id: vhs_deck_select_vhs
+    on_press:
+      - logger.log:
+          level: WARN
+          format: "Select VHS pressed, but no captured source-select code is configured."
+      # Replace the log above with the captured code, e.g.:
+      # - remote_transmitter.transmit_sony:
+      #     data: 1445
+      #     nbits: 12
+      #     repeat: { times: 3, wait_time: 45ms }
+      # or, for a non-SIRC remote, remote_transmitter.transmit_raw with the dump.
+
+# ---------------------------------------------------------------------------
+# Front-panel VFD read. A phototransistor taped over the PLAY segment, into an
+# ADC pin. No teardown, fully reversible (§4 layer 1).
+#
+# If this turns out not to be readable through the panel window (§9 q5), the
+# fallback is a small camera on the existing Frigate/HA vision stack — in which
+# case only the binary_sensor below needs replacing, and nothing changes in the
+# orchestrator.
+# ---------------------------------------------------------------------------
+sensor:
+  - platform: adc
+    pin: GPIO34
+    id: vfd_play_level
+    name: VFD play level
+    attenuation: 12db
+    update_interval: 200ms
+    # Smooths the VFD's multiplexed refresh, which otherwise reads as flicker.
+    filters:
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 2
+
+  - platform: adc
+    pin: GPIO35
+    id: vfd_wind_level
+    name: VFD wind level
+    attenuation: 12db
+    update_interval: 200ms
+    filters:
+      - sliding_window_moving_average:
+          window_size: 10
+          send_every: 2
+
+binary_sensor:
+  # `on` = PLAY segment lit = transport running.
+  #
+  # The 10 s off-delay is the debounce the build plan calls for (§4): at tape end
+  # many decks stop and immediately auto-rewind, and without this the brief
+  # transition would read as a stop-then-start flap.
+  - platform: analog_threshold
+    name: Play
+    id: vhs_deck_play_state
+    sensor_id: vfd_play_level
+    # PLACEHOLDER thresholds — measure both states and set these between them.
+    threshold:
+      upper: 0.55
+      lower: 0.45
+    filters:
+      - delayed_off: 10s
+
+  - platform: analog_threshold
+    name: Winding
+    id: vhs_deck_wind_state
+    sensor_id: vfd_wind_level
+    threshold:
+      upper: 0.55
+      lower: 0.45
+    filters:
+      - delayed_off: 5s
+
+# ---------------------------------------------------------------------------
+# Relay board. Exactly one channel is used: deck mains, as the hard reset when
+# the deck hangs mid-batch (§2.1). The remaining channels stay unwired —
+# shorting front-panel buttons is explicitly rejected in the build plan.
+#
+# restore_mode keeps the deck powered across an ESP32 reboot, so a firmware
+# update mid-batch does not cut power to a running capture.
+# ---------------------------------------------------------------------------
+switch:
+  - platform: gpio
+    name: Mains
+    id: vhs_deck_mains
+    pin: GPIO26
+    restore_mode: RESTORE_DEFAULT_ON
