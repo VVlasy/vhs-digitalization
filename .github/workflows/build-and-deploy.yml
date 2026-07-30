@@ -121,12 +121,23 @@ jobs:
           fi
 
       - name: Upload Pages artifact
+        if: vars.PUBLISH_HELM_PAGES == 'true'
         uses: actions/upload-pages-artifact@v3
         with:
           path: public
 
+  # The chart is always published to GHCR as an OCI artifact above; that is the
+  # canonical copy. This job additionally serves it as a browsable HTTP Helm repo
+  # on GitHub Pages, which is off by default because it needs Pages enabled on
+  # the repository first — without that, actions/deploy-pages fails with a bare
+  # 404. To turn it on: enable Pages (Settings -> Pages -> GitHub Actions), then
+  # set the repository variable PUBLISH_HELM_PAGES to "true".
+  #
+  # Gated rather than continue-on-error on purpose: a job that "passes" while
+  # publishing nothing is worse than one that is visibly not running.
   deploy-pages:
     needs: package-chart
+    if: vars.PUBLISH_HELM_PAGES == 'true'
     runs-on: ubuntu-latest
     permissions:
       pages: write
