@@ -149,15 +149,24 @@ function Stat({ label, value, tone }: { label: string; value: string; tone?: "wa
  *
  * Safari plays HLS natively; everything else needs hls.js.
  */
+/** Seconds behind the live edge before we snap forward to it. */
+const LIVE_EDGE_TOLERANCE = 6;
+
 function Preview({ url, live }: { url: string; live: boolean }) {
   const video = useRef<HTMLVideoElement>(null);
   const [error, setError] = useState("");
+  const [muted, setMuted] = useState(true);
 
   useEffect(() => {
     const element = video.current;
     if (!element || !url || !live) return;
 
     setError("");
+
+    // Nothing here ever pauses. A paused live stream just falls further behind,
+    // and the recovery from that is a seek to the live edge anyway — so the
+    // monitor stays playing and is kept pinned to the edge instead.
+    const keepRolling = () => void element.play().catch(() => undefined);
 
     // hls.js FIRST, native only as the fallback. The reverse order looks
     // reasonable but is a trap: canPlayType returns "", "maybe" or "probably",
@@ -167,7 +176,12 @@ function Preview({ url, live }: { url: string; live: boolean }) {
     // leaving a <video> with an unplayable source, which presents as a player
     // whose controls do nothing at all.
     if (Hls.isSupported()) {
-      const hls = new Hls({ liveDurationInfinity: true, lowLatencyMode: true });
+      const hls = new Hls({
+        liveDurationInfinity: true,
+        lowLatencyMode: true,
+        // Start at the edge rather than at the front of the segment window.
+        liveSyncDurationCount: 2,
+      });
       hls.loadSource(url);
       hls.attachMedia(element);
 
@@ -188,15 +202,40 @@ function Preview({ url, live }: { url: string; live: boolean }) {
         }
       });
 
+      hls.on(Hls.Events.MANIFEST_PARSED, keepRolling);
       hls.on(Hls.Events.FRAG_LOADED, () => setError(""));
 
-      return () => hls.destroy();
+      // Buffer stalls, a backgrounded tab and the gap while the device changes
+      // hands all leave playback trailing the edge. Snap it forward rather than
+      // letting the "live" view quietly drift minutes into the past.
+      const pin = window.setInterval(() => {
+        const target = hls.liveSyncPosition;
+        if (target === null || Number.isNaN(target)) return;
+        if (target - element.currentTime > LIVE_EDGE_TOLERANCE) element.currentTime = target;
+        if (element.paused) keepRolling();
+      }, 4000);
+
+      return () => {
+        window.clearInterval(pin);
+        hls.destroy();
+      };
     }
 
     // Safari and iOS: no MSE, but real native HLS.
     if (element.canPlayType("application/vnd.apple.mpegurl")) {
       element.src = url;
-      return;
+      keepRolling();
+
+      const pin = window.setInterval(() => {
+        // Native HLS exposes the edge as the end of the seekable range.
+        const { seekable } = element;
+        if (seekable.length === 0) return;
+        const target = seekable.end(seekable.length - 1);
+        if (target - element.currentTime > LIVE_EDGE_TOLERANCE) element.currentTime = target;
+        if (element.paused) keepRolling();
+      }, 4000);
+
+      return () => window.clearInterval(pin);
     }
 
     setError("This browser cannot play HLS.");
@@ -215,11 +254,33 @@ function Preview({ url, live }: { url: string; live: boolean }) {
 
   return (
     <>
-      {/* Not muted by default: this is a monitor, and confirming the audio path
-          is half of what it is for. autoPlay is dropped with it — a browser will
-          refuse to autoplay with sound, and the resulting rejected play() looks
-          exactly like a broken player. The user presses play. */}
-      <video ref={video} playsInline controls />
+      {/* No `controls`: a monitor should not offer a pause button, and pausing a
+          live stream just accumulates drift. Muted because every browser blocks
+          autoplay with sound — the unmute button below is the user gesture that
+          turns it on, which is the only way audio can be reached without
+          restoring the full control bar. */}
+      <video ref={video} autoPlay muted playsInline />
+
+      <div className="row" style={{ marginTop: ".5rem" }}>
+        <button
+          className="action"
+          onClick={() => {
+            const element = video.current;
+            if (!element) return;
+            element.muted = !element.muted;
+            setMuted(element.muted);
+            // Unmuting can be what finally satisfies autoplay policy, so make
+            // sure it is actually rolling.
+            void element.play().catch(() => undefined);
+          }}
+        >
+          {muted ? "Unmute" : "Mute"}
+        </button>
+        <button className="action" onClick={() => void video.current?.requestFullscreen?.()}>
+          Fullscreen
+        </button>
+      </div>
+
       {error && (
         <div className="muted" style={{ marginTop: ".5rem", fontSize: ".8rem" }}>
           {error}
