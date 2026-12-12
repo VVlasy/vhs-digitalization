@@ -1,5 +1,5 @@
 # ---- Stage 1: build the React client ----
-FROM node:20-alpine AS client
+FROM node:25-alpine AS client
 ARG APP_VERSION=dev
 WORKDIR /src
 COPY client/package.json client/package-lock.json ./client/
@@ -9,7 +9,7 @@ COPY client ./client
 RUN cd client && VITE_APP_VERSION="$APP_VERSION" npm run build
 
 # ---- Stage 2: build & publish the .NET API ----
-FROM mcr.microsoft.com/dotnet/sdk:8.0 AS server-build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS server-build
 WORKDIR /src
 COPY server/Vhs.Api.csproj ./server/
 RUN dotnet restore ./server/Vhs.Api.csproj
@@ -18,7 +18,7 @@ COPY --from=client /src/server/wwwroot ./server/wwwroot
 RUN dotnet publish ./server/Vhs.Api.csproj -c Release -o /app/publish /p:UseAppHost=false
 
 # ---- Stage 3: runtime ----
-FROM mcr.microsoft.com/dotnet/aspnet:8.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
 
 # ffmpeg and ffprobe do all the capture, encoding and checksumming; v4l-utils
 # provides v4l2-ctl, which selects the S-Video input before each capture. The
